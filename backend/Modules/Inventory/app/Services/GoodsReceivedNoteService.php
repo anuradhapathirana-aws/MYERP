@@ -10,6 +10,7 @@ use Modules\Inventory\DTOs\GoodsReceivedNoteData;
 use Modules\Inventory\Enums\BatchStatus;
 use Modules\Inventory\Enums\GrnStatus;
 use Modules\Inventory\Enums\PurchaseOrderStatus;
+use Modules\Inventory\Enums\StockTracking;
 use Modules\Inventory\Models\Batch;
 use Modules\Inventory\Models\GoodsReceivedNote;
 use Modules\Inventory\Models\GoodsReceivedNoteItem;
@@ -226,6 +227,25 @@ class GoodsReceivedNoteService
             ->pluck('unit_price', 'product_id')
             ->map(fn ($v) => (string) $v)
             ->all();
+    }
+
+    /**
+     * Master Cost Price (per stocking UOM) of the Finish Good products among the
+     * given ids, with their variants' — the GRN form's Purchasing Unit Price
+     * default. Roll products keep the last-GRN default and are not returned.
+     *
+     * @param  array<int, int>  $productIds
+     * @return array<int, array{cost_price: ?float, variants: array<int, ?float>}>
+     */
+    public function masterCostPrices(array $productIds): array
+    {
+        $finishGoodIds = Product::whereIn('id', array_map('intval', $productIds))
+            ->where('stock_tracking', StockTracking::Quantity->value)
+            ->pluck('id')
+            ->map('intval')
+            ->all();
+
+        return $this->pricing->masterCostPrices($finishGoodIds);
     }
 
     /** @return array{grn_date: ?string, total_amount: float}|null */
@@ -465,19 +485,26 @@ class GoodsReceivedNoteService
                 }
             }
 
-            // Mirror each line's purchase cost onto the product's price list
-            // (last-cost method). Selling prices are never touched — margins
-            // stay the user's decision on the Product form.
+            // Mirror each line's purchase cost onto the master data (last-cost method).
+            // Selling prices are never touched — margins stay the user's decision.
             //
-            // Keyed by the line's own unit: the price list stores a price per unit, and
-            // this line's price is per the unit it was purchased in.
+            // Roll lines: the product's price list, keyed by the line's own unit (the
+            //   price list stores a price per unit; this price is per the purchase unit).
+            //   Costing later overwrites it with the landed cost.
+            // Finish Good lines: see syncFinishGoodCosts().
             foreach ($grn->items as $item) {
+                if ($item->product?->isRollTracked() === false) {
+                    continue;
+                }
+
                 $this->pricing->syncLastCost(
                     (int) $item->product_id,
                     $item->unit_id !== null ? (int) $item->unit_id : null,
                     (float) $item->unit_price,
                 );
             }
+
+            $this->syncFinishGoodCosts($grn);
 
             // Mark GRN as confirmed
             $grn->update([
@@ -492,6 +519,57 @@ class GoodsReceivedNoteService
 
             return $grn->fresh(['items.product.baseUnit', 'items.unit', 'items.attribute', 'items.variant', 'purchaseOrder', 'supplier', 'store', 'location']);
         });
+    }
+
+    /**
+     * Finish Good (quantity-tracked) products are not landed-costed, so the GRN is
+     * what keeps their master Cost Price current — the next GRN pre-fills from it.
+     *
+     *   - cost = NET price (unit price less the line discount %), per the stocking
+     *     UOM via the factor this confirm just froze on the line;
+     *   - a variant line updates ONLY that variant's Cost Price;
+     *   - a line without a variant updates the product's Cost Price on every
+     *     price-list row (each in its own unit);
+     *   - the same variant / product on several lines → the HIGHEST price wins;
+     *   - zero-price lines (free goods) never overwrite a cost.
+     */
+    private function syncFinishGoodCosts(GoodsReceivedNote $grn): void
+    {
+        $variantCosts = [];
+        $productCosts = [];
+
+        foreach ($grn->items as $item) {
+            if ($item->product === null || $item->product->isRollTracked()) {
+                continue;
+            }
+
+            $discount = min(max((float) $item->discount, 0.0), 100.0);
+            $net      = (float) $item->unit_price * (1 - $discount / 100);
+            $costBase = $this->units->priceToBase($net, (float) $item->conversion_factor ?: 1.0);
+
+            if ($costBase <= 0.0) {
+                continue;
+            }
+
+            if ($item->variant_id !== null) {
+                $id                = (int) $item->variant_id;
+                $variantCosts[$id] = max($variantCosts[$id] ?? 0.0, $costBase);
+            } else {
+                $id                = (int) $item->product_id;
+                $productCosts[$id] = [
+                    'base_unit_id' => $item->product->base_unit_type_id !== null ? (int) $item->product->base_unit_type_id : null,
+                    'cost'         => max($productCosts[$id]['cost'] ?? 0.0, $costBase),
+                ];
+            }
+        }
+
+        foreach ($variantCosts as $variantId => $cost) {
+            $this->pricing->syncVariantCost($variantId, $cost);
+        }
+
+        foreach ($productCosts as $productId => $entry) {
+            $this->pricing->syncProductCostFromBase($productId, $entry['base_unit_id'], $entry['cost']);
+        }
     }
 
     public function delete(GoodsReceivedNote $grn): void

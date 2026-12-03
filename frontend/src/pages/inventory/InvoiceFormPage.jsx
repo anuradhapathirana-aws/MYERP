@@ -20,6 +20,7 @@ import Money from '../../components/ui/Money'
 import { confirmTriState, showError, showSuccess, showWarning } from '../../utils/alerts'
 import { NOT_VAT_REGISTERED_WARNING } from '../../utils/tin'
 import { fmtMoney } from '../../utils/currency'
+import { incVat } from '../../utils/vat'
 
 const INPUT_CLS =
   'block w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-800 placeholder-slate-400 outline-none transition-all focus:border-indigo-400 focus:bg-white focus:ring-1 focus:ring-indigo-500/20'
@@ -553,7 +554,17 @@ export default function InvoiceFormPage() {
                   <th className="w-32 px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">Colour / Variant</th>
                   <th className="w-14 px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">UOM</th>
                   <th className="w-20 px-2 py-1.5 text-right text-[10px] font-bold uppercase tracking-wider text-slate-500">Qty</th>
-                  <th className="w-24 px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">Unit Price</th>
+                  <th
+                    className="w-24 px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500"
+                    title={invoiceType === 'non_tax'
+                      ? 'VAT is already inside this price'
+                      : 'Before-tax price = SO price (incl. VAT) ÷ (1 + VAT%) — VAT is added on this line'}
+                  >
+                    Unit Price
+                    <span className="block text-[9px] font-semibold normal-case tracking-normal text-sky-600">
+                      {invoiceType === 'non_tax' ? 'incl. VAT' : 'excl. VAT'}
+                    </span>
+                  </th>
                   <th className="w-16 px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-500">Disc%</th>
                   <th className="w-16 px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-500">Tax%</th>
                   <th className="w-24 px-2 py-1.5 text-right text-[10px] font-bold uppercase tracking-wider text-slate-700">Amount</th>
@@ -593,6 +604,11 @@ export default function InvoiceFormPage() {
                     </td>
                     <td className="px-2 py-1">
                       <input type="number" min="0" step="0.01" value={row.unit_price} onChange={(e) => setLineField(idx, 'unit_price', e.target.value)} className={TABLE_INPUT} />
+                      {invoiceType !== 'non_tax' && parseFloat(row.tax) > 0 && incVat(row.unit_price, row.tax) != null && (
+                        <p className="mt-0.5 text-right text-[9px] tabular-nums text-slate-500" title={`Unit price + ${row.tax}% VAT — compare with the SO price`}>
+                          incl. VAT <span className="font-semibold text-sky-700">{fmtMoney(incVat(row.unit_price, row.tax))}</span>
+                        </p>
+                      )}
                     </td>
                     <td className="px-2 py-1">
                       <input type="number" min="0" max="100" step="0.01" placeholder="0" value={row.discount} onChange={(e) => setLineField(idx, 'discount', e.target.value)} className="block w-full rounded border border-amber-200 bg-amber-50/50 px-1.5 py-0.5 text-xs text-slate-800 outline-none transition-all focus:border-amber-400 focus:bg-white" />

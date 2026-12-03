@@ -92,6 +92,7 @@ class ProductResource extends JsonResource
                     'id'            => $v->id,
                     'sku'           => $v->sku,
                     'barcode'       => $v->barcode,
+                    'cost_price'    => $v->cost_price !== null ? (float) $v->cost_price : null,
                     'variant_label' => $v->variant_label,
                     'is_active'     => $v->is_active,
                     'in_use'        => (bool) ($v->getAttribute('in_use') ?? false),

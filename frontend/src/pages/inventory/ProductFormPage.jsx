@@ -15,6 +15,7 @@ import Breadcrumb from '../../components/Breadcrumb'
 import TreeSelect from '../../components/TreeSelect'
 import ProductVariantsCard from '../../components/inventory/ProductVariantsCard'
 import { variantsFromApi, variantsToPayload } from '../../utils/productVariants'
+import { DEFAULT_VAT_PCT, fmtExVat } from '../../utils/vat'
 import { showError, showSuccess } from '../../utils/alerts'
 
 const PRODUCT_TYPES   = ['Inventory', 'Fabric', 'Finished Good', 'Raw Material', 'Service']
@@ -253,6 +254,19 @@ function validateCostRow(row) {
 }
 
 // Inline input for cost detail rows — no Field wrapper, smaller
+const VAT_HELP = `Selling prices include VAT. A Tax invoice bills the before-tax price = price ÷ ${1 + DEFAULT_VAT_PCT / 100} (e.g. 2,237 → 1,895.76) and adds ${DEFAULT_VAT_PCT}% VAT on top.`
+
+/** "Excl. VAT 1,895.76" under a VAT-inclusive price input — display only. */
+function ExVatHint({ value }) {
+  const ex = fmtExVat(value)
+  if (!ex) return null
+  return (
+    <p className="mt-0.5 text-[10px] text-slate-500" title={VAT_HELP}>
+      Excl. VAT ({DEFAULT_VAT_PCT}%): <span className="font-semibold tabular-nums text-sky-700">{ex}</span>
+    </p>
+  )
+}
+
 function CostInput({ value, onChange, onBlur, disabled, placeholder, type = 'number', error, touched, ...props }) {
   return (
     <input
@@ -618,7 +632,7 @@ function CostDetailCard({ row, idx, salesChannels, allUnitTypes, usedChannelIds,
   )
 
   const sellingPriceField = (
-    <Field label="Selling Price" required error={re.selling_price} touched={rt.selling_price}>
+    <Field label="Selling Price (incl. VAT)" required helpText={VAT_HELP} error={re.selling_price} touched={rt.selling_price}>
       <CostInput
         value={row.selling_price}
         onChange={handle('selling_price')}
@@ -626,24 +640,28 @@ function CostDetailCard({ row, idx, salesChannels, allUnitTypes, usedChannelIds,
         min="0" step="0.0001" placeholder="0.00"
         error={re.selling_price} touched={rt.selling_price}
       />
+      <ExVatHint value={row.selling_price} />
     </Field>
   )
 
   const maxPriceField = (
-    <Field label="Maximum Price">
+    <Field label="Maximum Price (incl. VAT)" helpText={VAT_HELP}>
       <CostInput value={row.max_price} onChange={handle('max_price')} min="0" step="0.0001" placeholder="0.00" />
+      <ExVatHint value={row.max_price} />
     </Field>
   )
 
   const minPriceField = (
-    <Field label="Minimum Price">
+    <Field label="Minimum Price (incl. VAT)" helpText={VAT_HELP}>
       <CostInput value={row.min_price} onChange={handle('min_price')} min="0" step="0.0001" placeholder="0.00" />
+      <ExVatHint value={row.min_price} />
     </Field>
   )
 
   const wholesalePriceField = (
-    <Field label="Wholesale Price">
+    <Field label="Wholesale Price (incl. VAT)" helpText={VAT_HELP}>
       <CostInput value={row.wholesale_price} onChange={handle('wholesale_price')} min="0" step="0.0001" placeholder="0.00" />
+      <ExVatHint value={row.wholesale_price} />
     </Field>
   )
 

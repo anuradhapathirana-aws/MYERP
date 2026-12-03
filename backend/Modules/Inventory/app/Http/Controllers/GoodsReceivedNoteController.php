@@ -19,7 +19,7 @@ class GoodsReceivedNoteController extends Controller
 {
     public function __construct(private readonly GoodsReceivedNoteService $service)
     {
-        $this->middleware('permission:view_grns')->only(['index', 'show', 'all', 'poOutstandingItems', 'poOutstandingItemsMultiple', 'nextGrnNo', 'lastGrn', 'lastProductPrices', 'checkShippingCode']);
+        $this->middleware('permission:view_grns')->only(['index', 'show', 'all', 'poOutstandingItems', 'poOutstandingItemsMultiple', 'nextGrnNo', 'lastGrn', 'lastProductPrices', 'masterCostPrices', 'checkShippingCode']);
         $this->middleware('permission:create_grns')->only(['store']);
         $this->middleware('permission:edit_grns')->only(['update']);
         $this->middleware('permission:confirm_grns')->only(['confirm']);
@@ -136,6 +136,24 @@ class GoodsReceivedNoteController extends Controller
         $prices     = $this->service->lastProductPrices($productIds);
 
         return response()->json(['data' => $prices]);
+    }
+
+    /**
+     * GET /goods-received-notes/master-cost-prices?product_ids[]=1
+     * Finish Good master Cost Price per the stocking UOM:
+     * { product_id: { cost_price, variants: { variant_id: cost_price } } }.
+     */
+    public function masterCostPrices(Request $request): JsonResponse
+    {
+        // Accept a single ?product_ids=12 as well as ?product_ids[]=12.
+        $request->merge(['product_ids' => (array) $request->query('product_ids', [])]);
+
+        $validated = $request->validate([
+            'product_ids'   => ['required', 'array', 'max:200'],
+            'product_ids.*' => ['integer', 'min:1'],
+        ]);
+
+        return response()->json(['data' => $this->service->masterCostPrices($validated['product_ids'])]);
     }
 
     /** Lightweight list for dropdowns — id, grn_no only. Confirmed GRNs only. */

@@ -98,6 +98,7 @@ class UpdateProductRequest extends FormRequest
             'variants.*.attribute_ids.*'            => ['integer', 'exists:inv_attributes,id'],
             'variants.*.sku'                        => ['nullable', 'string', 'max:80', 'distinct'],
             'variants.*.barcode'                    => ['nullable', 'string', 'max:80', 'distinct'],
+            'variants.*.cost_price'                 => ['nullable', 'numeric', 'min:0', 'max:9999999999'],
             'variants.*.is_active'                  => ['nullable', 'boolean'],
             'variants.*.prices'                     => ['nullable', 'array'],
             'variants.*.prices.*.sales_channel_id'  => ['required', 'integer', 'exists:inv_sales_channels,id'],

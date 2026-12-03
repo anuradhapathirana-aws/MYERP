@@ -368,6 +368,124 @@ class ProductPricingService
     }
 
     /**
+     * Master purchase cost of Finish Good products and their variants, per the
+     * stocking UOM — what the GRN form pre-fills as Purchasing Unit Price.
+     *
+     *   product  = the primary (first) price-list row's Cost Price, restated per
+     *              the stocking UOM (same row sellingPriceFor() reads);
+     *   variant  = the variant's own Cost Price, else the product's.
+     *
+     * @param  array<int, int>  $productIds
+     * @return array<int, array{cost_price: ?float, variants: array<int, ?float>}>  keyed by product id
+     */
+    public function masterCostPrices(array $productIds): array
+    {
+        $productIds = array_values(array_unique(array_map('intval', $productIds)));
+        if ($productIds === []) {
+            return [];
+        }
+
+        $baseUnits = Product::whereIn('id', $productIds)->pluck('base_unit_type_id', 'id');
+
+        $primaryRows = DB::table(self::PIVOT_TABLE)
+            ->whereIn('product_id', $productIds)
+            ->orderBy('id')
+            ->get(['product_id', 'unit_type_id', 'cost_price'])
+            ->unique('product_id')
+            ->keyBy('product_id');
+
+        $variants = DB::table('inv_product_variants')
+            ->whereIn('product_id', $productIds)
+            ->where('is_active', true)
+            ->get(['id', 'product_id', 'cost_price'])
+            ->groupBy('product_id');
+
+        $result = [];
+
+        foreach ($baseUnits as $productId => $baseUnitId) {
+            $row         = $primaryRows->get($productId);
+            $productCost = $this->baseCostFromRow(
+                $row?->cost_price !== null ? (float) $row->cost_price : null,
+                $row?->unit_type_id !== null ? (int) $row->unit_type_id : null,
+                $baseUnitId !== null ? (int) $baseUnitId : null,
+            );
+
+            $result[(int) $productId] = [
+                'cost_price' => $productCost,
+                'variants'   => ($variants->get($productId) ?? collect())
+                    ->mapWithKeys(fn (object $v) => [
+                        (int) $v->id => $v->cost_price !== null ? (float) $v->cost_price : $productCost,
+                    ])
+                    ->all(),
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * GRN-confirm write-back of a variant's purchase cost (per the stocking UOM).
+     * Only the variant row changes — the product's own Cost Price and the other
+     * variants keep theirs.
+     */
+    public function syncVariantCost(int $variantId, float $costBase): void
+    {
+        DB::table('inv_product_variants')
+            ->where('id', $variantId)
+            ->update(['cost_price' => Quantity::roundPrice($costBase), 'updated_at' => now()]);
+    }
+
+    /**
+     * GRN-confirm write-back of a Finish Good product's purchase cost onto EVERY
+     * price-list row, restated in that row's own unit (the conversion
+     * syncFromCosting applies). Selling prices are never touched.
+     */
+    public function syncProductCostFromBase(int $productId, ?int $baseUnitId, float $costBase): void
+    {
+        $rows = DB::table(self::PIVOT_TABLE)
+            ->where('product_id', $productId)
+            ->get(['id', 'unit_type_id']);
+
+        foreach ($rows as $row) {
+            $factor = $this->rowFactor($row->unit_type_id !== null ? (int) $row->unit_type_id : null, $baseUnitId);
+
+            if ($factor === null || $factor <= 0.0) {
+                continue;
+            }
+
+            DB::table(self::PIVOT_TABLE)->where('id', $row->id)->update([
+                'cost_price' => Quantity::roundPrice($costBase * $factor),
+                'updated_at' => now(),
+            ]);
+        }
+    }
+
+    /** A price-list cost restated per the stocking UOM; null when it has no rate. */
+    private function baseCostFromRow(?float $cost, ?int $rowUnitId, ?int $baseUnitId): ?float
+    {
+        if ($cost === null) {
+            return null;
+        }
+
+        $factor = $this->rowFactor($rowUnitId, $baseUnitId);
+
+        return $factor !== null ? $this->units->priceToBase($cost, $factor) : null;
+    }
+
+    /**
+     * factor(row unit → stocking unit). A row with no unit recorded is implicitly
+     * already in the stocking UOM. Null = no conversion rate.
+     */
+    private function rowFactor(?int $rowUnitId, ?int $baseUnitId): ?float
+    {
+        if ($rowUnitId === null || $baseUnitId === null || $rowUnitId === $baseUnitId) {
+            return 1.0;
+        }
+
+        return $this->units->tryFactor($rowUnitId, $baseUnitId);
+    }
+
+    /**
      * Price-list rows a sync applies to: rows matching the unit (or carrying
      * no unit); if none match, every row of the product, so single-list
      * products stay in sync regardless of unit setup. No rows = no-op update.

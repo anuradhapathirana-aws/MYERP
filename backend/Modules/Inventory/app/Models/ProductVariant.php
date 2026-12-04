@@ -42,6 +42,8 @@ class ProductVariant extends Model
         'product_id',
         'sku',
         'barcode',
+        // Purchase cost per the product's STOCKING unit; null = use the product's Cost Price.
+        'cost_price',
         'variant_label',
         'combination_hash',
         'is_active',
@@ -49,6 +51,7 @@ class ProductVariant extends Model
 
     protected $casts = [
         'product_id' => 'integer',
+        'cost_price' => 'decimal:8',
         'is_active'  => 'boolean',
     ];
 

@@ -65,6 +65,18 @@ export const downloadGrnVariantLabelsPdf = (id, counts = {}, offset = 0) =>
 export const downloadGrnPieceLabelsPdf = (id) =>
   api.get(`/api/v1/goods-received-notes/${id}/piece-labels/pdf`, { responseType: 'blob' }).then((r) => r.data)
 
+/**
+ * Finish Good master Cost Price per the STOCKING unit (roll products are not returned):
+ * { product_id: { cost_price, variants: { variant_id: cost_price } } } — a variant
+ * without its own cost already carries the product's.
+ */
+export const getMasterCostPrices = (productIds = []) =>
+  api.get('/api/v1/goods-received-notes/master-cost-prices', {
+    params: { product_ids: productIds },
+    // product_ids[]=1&product_ids[]=2 — without the brackets PHP keeps only the last id.
+    paramsSerializer: { indexes: false },
+  }).then((r) => r.data.data ?? {})
+
 /** Fetch last recorded unit_price per product from GRN history { product_id: "price" } */
 export const getLastGrnProductPrices = (productIds = []) =>
   api.get('/api/v1/goods-received-notes/last-product-prices', {

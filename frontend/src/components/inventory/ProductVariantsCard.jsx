@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Layers, Lock, Plus, Trash2, Wand2 } from 'lucide-react'
+import { CopyCheck, Layers, Lock, Plus, Trash2, Wand2 } from 'lucide-react'
 import { confirmDelete, showWarning } from '../../utils/alerts'
 import { PRICE_FIELDS, variantKey, variantLabel } from '../../utils/productVariants'
 import { afterTaxOf } from '../../utils/vat'
@@ -15,6 +15,7 @@ const newVariant = (ids, allAttributes) => ({
   label:         variantLabel(ids, allAttributes),
   sku:           '',
   barcode:       '',
+  cost_price:    '',
   is_active:     true,
   in_use:        false,
   prices:        {},
@@ -37,6 +38,18 @@ export default function ProductVariantsCard({ variants, onChange, productAttribu
     ? channelId
     : String(channelOptions[0]?.id ?? '')
   const defaultPrices = costDetails.find((r) => String(r.sales_channel_id) === activeChannelId) ?? {}
+  // Empty variant cost falls back to the product's Cost Price (primary price-list row).
+  const productCost = costDetails[0]?.cost_price ?? ''
+
+  // Copy the first filled variant cost into every empty one.
+  const fillEmptyCosts = () => {
+    const source = variants.find((v) => v.cost_price !== '' && v.cost_price != null)?.cost_price
+    if (!source) {
+      showWarning('Enter a Cost Price on one variant first.')
+      return
+    }
+    onChange(variants.map((v) => (v.cost_price === '' || v.cost_price == null ? { ...v, cost_price: source } : v)))
+  }
 
   const assignedIds = new Set(productAttributes.flatMap((r) => r.attribute_ids.map(String)))
 
@@ -200,6 +213,19 @@ export default function ProductVariantsCard({ variants, onChange, productAttribu
                   <th className="px-1.5 py-1 text-left">Variant</th>
                   <th className="w-40 px-1.5 py-1 text-left">SKU</th>
                   <th className="w-32 px-1.5 py-1 text-left">Barcode</th>
+                  <th className="w-28 bg-amber-50 px-1.5 py-1 text-right text-amber-700" title="Purchase cost per stocking unit — pre-fills the GRN; updated by every confirmed GRN">
+                    <div className="flex items-center justify-end gap-1">
+                      Cost Price
+                      <button
+                        type="button"
+                        onClick={fillEmptyCosts}
+                        title="Copy the first entered cost to all empty variants"
+                        className="rounded px-0.5 text-amber-600 transition-colors hover:bg-amber-100 hover:text-amber-800"
+                      >
+                        <CopyCheck size={11} />
+                      </button>
+                    </div>
+                  </th>
                   {PRICE_FIELDS.map(({ key, label }) => (
                     <th key={key} className="w-24 px-1.5 py-1 text-right">{label}</th>
                   ))}
@@ -251,6 +277,19 @@ export default function ProductVariantsCard({ variants, onChange, productAttribu
                         />
                         {err(idx, 'barcode') && <p className="text-[10px] text-red-500">{err(idx, 'barcode')}</p>}
                       </td>
+                      <td className="bg-amber-50/40 px-1.5 py-1">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={v.cost_price ?? ''}
+                          onChange={(e) => update(idx, { cost_price: e.target.value })}
+                          placeholder={productCost !== '' && productCost != null ? String(productCost) : '—'}
+                          title="Empty = product Cost Price"
+                          className={`${err(idx, 'cost_price') ? INPUT_ERR_CLS : INPUT_CLS} text-right`}
+                        />
+                        {err(idx, 'cost_price') && <p className="text-[10px] text-red-500">{err(idx, 'cost_price')}</p>}
+                      </td>
                       {PRICE_FIELDS.map(({ key }) => (
                         <td key={key} className="px-1.5 py-1">
                           <input
@@ -288,6 +327,7 @@ export default function ProductVariantsCard({ variants, onChange, productAttribu
             </table>
             <p className="mt-1 text-[10px] text-slate-400">
               Empty SKU is auto-generated (e.g. PRD-0001-RED-FLORAL-M). Empty prices use the product price for the channel (shown greyed).
+              Cost Price is per stocking unit — it pre-fills the GRN and every confirmed GRN updates it (net of discount).
             </p>
           </div>
         )}

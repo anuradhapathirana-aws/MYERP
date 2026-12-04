@@ -29,6 +29,7 @@ export function variantsFromApi(variants = []) {
     label:         v.variant_label ?? '',
     sku:           v.sku ?? '',
     barcode:       v.barcode ?? '',
+    cost_price:    v.cost_price != null ? String(v.cost_price) : '',
     is_active:     Boolean(v.is_active),
     in_use:        Boolean(v.in_use),
     prices:        Object.fromEntries((v.prices ?? []).map((p) => [String(p.sales_channel_id), {
@@ -48,6 +49,8 @@ export function variantsToPayload(rows) {
     ...(v.id ? { id: v.id } : { attribute_ids: v.attribute_ids.map(Number) }),
     sku:       v.sku.trim() || null,
     barcode:   v.barcode.trim() || null,
+    // Per the stocking unit; null = use the product's Cost Price.
+    cost_price: toNum(v.cost_price ?? ''),
     is_active: v.is_active,
     prices:    Object.entries(v.prices)
       .map(([channelId, p]) => ({

@@ -254,6 +254,8 @@ Route::middleware(['auth:sanctum', 'module:inventory'])->prefix('v1')->group(fun
         ->name('inventory.grns.check-shipping-code');
     Route::get('goods-received-notes/last-product-prices', [GoodsReceivedNoteController::class, 'lastProductPrices'])
         ->name('inventory.grns.last-product-prices');
+    Route::get('goods-received-notes/master-cost-prices', [GoodsReceivedNoteController::class, 'masterCostPrices'])
+        ->name('inventory.grns.master-cost-prices');
     Route::get('goods-received-notes/all', [GoodsReceivedNoteController::class, 'all'])
         ->name('inventory.grns.all');
     Route::get('goods-received-notes/po-items-multi', [GoodsReceivedNoteController::class, 'poOutstandingItemsMultiple'])

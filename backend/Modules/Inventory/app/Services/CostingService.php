@@ -9,12 +9,14 @@ use App\DTOs\LandedCharge;
 use App\Models\Tax;
 use App\Services\TaxService;
 use App\Support\Money\Amount;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Modules\Inventory\DTOs\CostingData;
 use Modules\Inventory\Enums\CostingStatus;
 use Modules\Inventory\Enums\GrnStatus;
+use Modules\Inventory\Enums\StockTracking;
 use Modules\Inventory\Models\Costing;
 use Modules\Inventory\Models\CostingBillCharge;
 use Modules\Inventory\Models\CostingExpense;
@@ -28,7 +30,10 @@ use Modules\Inventory\Models\GoodsReceivedNoteItem;
 /**
  * GRN-based landed costing → per-product selling prices.
  *
- * The costing loads every item line of the selected GRNs (GRN unit_price =
+ * Roll products only: Finish Good (quantity-tracked) lines are left out — their
+ * cost lives on the product / variant master, kept current by GRN confirm.
+ *
+ * The costing loads every roll line of the selected GRNs (GRN unit_price =
  * PURCHASING price = the line's FOB/CIF value) and builds each line's selling
  * price from ITS OWN typed inputs — every amount quoted PER BASE (stocking) UNIT:
  *
@@ -346,7 +351,10 @@ class CostingService
             Costing::where('status', CostingStatus::Confirmed)->select('id'),
         )->pluck('grn_id')->all();
 
+        // Finish Good lines are never costed: a GRN shows only its roll lines, and a
+        // GRN with no roll line at all is not offered.
         $grns = GoodsReceivedNote::with([
+            'items' => fn ($q) => $q->whereHas('product', $this->rollTrackedProducts(...)),
             'items.product:id,name,product_code,base_unit_type_id',
             'items.product.baseUnit:id,symbol,unit_position',
             'items.attribute:id,attribute_name',
@@ -357,6 +365,7 @@ class CostingService
             ->where('supplier_id', $supplierId)
             ->where('status', GrnStatus::Confirmed)
             ->whereNotIn('id', $usedGrnIds)
+            ->whereHas('items.product', $this->rollTrackedProducts(...))
             ->orderByDesc('grn_date')
             ->get();
 
@@ -727,10 +736,16 @@ class CostingService
         return $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
     }
 
-    /** @param array<int> $grnIds */
+    /**
+     * The selected GRNs with their ROLL lines only — Finish Good lines are never
+     * costed (their cost is kept on the product / variant master by the GRN).
+     *
+     * @param array<int> $grnIds
+     */
     private function loadGrns(array $grnIds): Collection
     {
-        return GoodsReceivedNote::with([
+        $grns = GoodsReceivedNote::with([
+            'items' => fn ($q) => $q->whereHas('product', $this->rollTrackedProducts(...)),
             'items.product:id,name,product_code,base_unit_type_id',
             'items.product.baseUnit:id,symbol,unit_position',
             'items.attribute:id,attribute_name',
@@ -739,6 +754,22 @@ class CostingService
         ])
             ->whereIn('id', $grnIds)
             ->get();
+
+        $finishGoodOnly = $grns->filter(fn (GoodsReceivedNote $grn) => $grn->items->isEmpty());
+
+        if ($finishGoodOnly->isNotEmpty()) {
+            abort(422, 'Finish Good items are not costed — remove ' . $finishGoodOnly->pluck('grn_no')->join(', ') . ' from this costing.');
+        }
+
+        return $grns;
+    }
+
+    /** Product constraint: roll-tracked (a product with no tracking set is a roll product). */
+    private function rollTrackedProducts(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q
+            ->where('stock_tracking', StockTracking::Roll->value)
+            ->orWhereNull('stock_tracking'));
     }
 
     private function syncGrns(Costing $costing, Collection $grns): void

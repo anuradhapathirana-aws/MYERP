@@ -12,6 +12,7 @@ import {
   getGoodsReceivedNote,
   getLastGrn,
   getLastGrnProductPrices,
+  getMasterCostPrices,
   getNextGrnNo,
   getPoOutstandingItemsMultiple,
   updateGoodsReceivedNote,
@@ -672,6 +673,42 @@ export default function GoodsReceivedNoteFormPage() {
     return variantOptionsCache.current[productId]
   }
 
+  // Finish Good master Cost Price (per stocking unit) — the Purchasing Unit Price default.
+  // { cost_price, variants: { [variantId]: cost } } or null (roll product / not found).
+  const masterCostCache = useRef({})
+  const loadMasterCost = (productId) => {
+    if (!productId) return Promise.resolve(null)
+    if (!masterCostCache.current[productId]) {
+      masterCostCache.current[productId] = getMasterCostPrices([productId])
+        .then((data) => data?.[productId] ?? null)
+        .catch(() => { delete masterCostCache.current[productId]; return null })
+    }
+    return masterCostCache.current[productId]
+  }
+
+  /** Master cost of a row (variant's own, else product's), per the stocking unit. */
+  const masterCostOf = (master, variantId) => {
+    if (!master) return null
+    const cost = variantId ? master.variants?.[variantId] ?? master.cost_price : master.cost_price
+    return cost != null && parseFloat(cost) > 0 ? parseFloat(cost) : null
+  }
+
+  // Variant picked on a Finish Good row → Purchasing Unit Price = that variant's
+  // master Cost Price, restated in the row's unit (cost per base × base units per line unit).
+  const applyVariantCost = (rowKey, productId, variantId) => {
+    if (!variantId) return
+    loadMasterCost(productId).then((master) => {
+      const cost = masterCostOf(master, variantId)
+      if (cost == null) return
+      setItems((prev) => prev.map((r) => {
+        if (r._key !== rowKey || String(r.variant_id) !== String(variantId)) return r
+        const conv   = conversionFor(r)
+        const factor = !conv || conv.same ? 1 : conv.factor
+        return factor ? { ...r, unit_price: toPrice(cost * factor) } : r
+      }))
+    })
+  }
+
   // Patch a row's colour + variant options; resolves true when the row has a picker to focus.
   const patchLineOptions = (rowKey, productId, colours) =>
     loadVariantOptions(productId).then((variants) => {
@@ -937,6 +974,36 @@ export default function GoodsReceivedNoteFormPage() {
     rolls:             [],
   })
 
+  /**
+   * Back-fill unit_price for PO lines that carry no price:
+   *  - Finish Good line in its stocking unit → the variant's / product's master Cost Price;
+   *  - anything else → the product's last GRN price (as before).
+   */
+  const backfillZeroPoPrices = async (newItems) => {
+    const isZero = (v) => !v || parseFloat(v) === 0
+    const missingIds = [...new Set(
+      newItems.filter((it) => isZero(it.unit_price)).map((it) => it.product_id)
+    )].filter(Boolean)
+    if (!missingIds.length) return
+
+    const [lastPrices, masterCosts] = await Promise.all([
+      getLastGrnProductPrices(missingIds).catch(() => ({})),
+      getMasterCostPrices(missingIds).catch(() => ({})),
+    ])
+
+    setItems((prev) => prev.map((row) => {
+      if (!row.po_item_id || !isZero(row.unit_price)) return row
+
+      const inBaseUnit = !row.unit_id || String(row.unit_id) === String(row.base_unit_type_id ?? '')
+      const master     = row.stock_tracking === 'quantity' && inBaseUnit
+        ? masterCostOf(masterCosts[row.product_id], row.variant_id)
+        : null
+      const price = master ?? lastPrices[row.product_id]
+
+      return price ? { ...row, unit_price: toPrice(price) } : row
+    }))
+  }
+
   const loadItemsForPOs = useCallback(async (poIdSet) => {
     if (!poIdSet.size) {
       setItems((prev) => prev.filter((it) => !it.po_item_id))
@@ -951,25 +1018,7 @@ export default function GoodsReceivedNoteFormPage() {
         ...newItems,
       ])
 
-      // Back-fill unit_price from last GRN for items where the PO has no price
-      const missingIds = [...new Set(
-        newItems
-          .filter((it) => !it.unit_price || parseFloat(it.unit_price) === 0)
-          .map((it) => it.product_id)
-      )].filter(Boolean)
-
-      if (missingIds.length) {
-        const prices = await getLastGrnProductPrices(missingIds)
-        if (Object.keys(prices).length) {
-          setItems((prev) => prev.map((row) => {
-            if (!row.po_item_id) return row
-            const last = prices[row.product_id]
-            return last && (!row.unit_price || parseFloat(row.unit_price) === 0)
-              ? { ...row, unit_price: toPrice(last) }
-              : row
-          }))
-        }
-      }
+      await backfillZeroPoPrices(newItems)
     } catch {
       showError('Failed to load PO items.')
     } finally {
@@ -984,25 +1033,7 @@ export default function GoodsReceivedNoteFormPage() {
       const newItems = data.map(mapPoItem)
       setItems((prev) => [...prev, ...newItems])
 
-      // Back-fill unit_price from last GRN for items where the PO has no price
-      const missingIds = [...new Set(
-        newItems
-          .filter((it) => !it.unit_price || parseFloat(it.unit_price) === 0)
-          .map((it) => it.product_id)
-      )].filter(Boolean)
-
-      if (missingIds.length) {
-        const prices = await getLastGrnProductPrices(missingIds)
-        if (Object.keys(prices).length) {
-          setItems((prev) => prev.map((row) => {
-            if (!row.po_item_id) return row
-            const last = prices[row.product_id]
-            return last && (!row.unit_price || parseFloat(row.unit_price) === 0)
-              ? { ...row, unit_price: toPrice(last) }
-              : row
-          }))
-        }
-      }
+      await backfillZeroPoPrices(newItems)
     } catch {
       showError('Failed to load PO items.')
     } finally {
@@ -1142,13 +1173,19 @@ export default function GoodsReceivedNoteFormPage() {
     ))
     setProductSearch({ key: null, query: '', results: [], open: false })
 
-    // Pre-fill unit_price from the last GRN that received this product
+    // Pre-fill unit_price. The row starts in the stocking unit, so a per-base price fits as is.
+    //  - Finish Good: the product's master Cost Price (a variant pick refines it below);
+    //  - Roll, or a Finish Good without a cost yet: the last GRN that received this product.
     try {
-      const prices = await getLastGrnProductPrices([product.id])
-      const last   = prices[product.id]
-      if (last) {
+      const master = product.stock_tracking === 'quantity'
+        ? masterCostOf(await loadMasterCost(product.id), null)
+        : null
+      const price = master ?? (await getLastGrnProductPrices([product.id]))[product.id]
+      if (price) {
         setItems((prev) => prev.map((row) =>
-          row._key === rowKey ? { ...row, unit_price: toPrice(last) } : row
+          row._key === rowKey && String(row.product_id) === String(product.id) && !row.variant_id
+            ? { ...row, unit_price: toPrice(price) }
+            : row
         ))
       }
     } catch { /* silent — price field stays empty */ }
@@ -2080,6 +2117,7 @@ export default function GoodsReceivedNoteFormPage() {
                                   setItems((prev) => prev.map((r) => r._key === row._key
                                     ? { ...r, variant_id: v ? String(v.id) : '', variant_label: v?.variant_label ?? '', attribute_id: v?.attribute_id != null ? String(v.attribute_id) : '' }
                                     : r))
+                                  if (v && row.stock_tracking === 'quantity') applyVariantCost(row._key, row.product_id, v.id)
                                   touchItemField(row._key, 'color')
                                 }}
                                 onNext={() => focusCell(row._key, 'uom')}

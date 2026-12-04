@@ -12,6 +12,7 @@ use Modules\Inventory\Models\Product;
 use Modules\Inventory\Models\ProductVariant;
 use Modules\Inventory\Models\ProductVariantPrice;
 use Modules\Inventory\Models\ProductVariantValue;
+use Modules\Inventory\Support\Quantity;
 
 /**
  * Creates and maintains a product's variants from the Product form.
@@ -28,7 +29,10 @@ class ProductVariantService
      * Reconcile the product's variants with the submitted rows. Must run inside
      * the caller's transaction, after the product's attributes are synced.
      *
-     * Each row: { id?, attribute_ids?: int[], sku?, barcode?, is_active?, prices?: [{ sales_channel_id, selling_price?, wholesale_price?, min_price?, max_price? }] }
+     * Each row: { id?, attribute_ids?: int[], sku?, barcode?, cost_price?, is_active?, prices?: [{ sales_channel_id, selling_price?, wholesale_price?, min_price?, max_price? }] }
+     *
+     * cost_price is per the stocking unit; empty = use the product's Cost Price. A row
+     * that omits the key leaves the stored cost alone (older clients never wipe it).
      *
      * @param  array<int, array<string, mixed>>  $rows
      */
@@ -73,7 +77,15 @@ class ProductVariantService
                 'sku'       => $sku !== '' ? $this->assertSkuFree($sku, $variant->id, $i) : $variant->sku,
                 'barcode'   => $barcode !== '' ? $this->assertBarcodeFree($barcode, $variant->id, $i) : null,
                 'is_active' => $isActive,
-            ])->save();
+            ]);
+
+            if (array_key_exists('cost_price', $row)) {
+                $variant->cost_price = $row['cost_price'] !== null && $row['cost_price'] !== ''
+                    ? Quantity::roundPrice((float) $row['cost_price'])
+                    : null;
+            }
+
+            $variant->save();
 
             $this->syncPrices($variant, (array) ($row['prices'] ?? []));
             $keptIds[] = $variant->id;

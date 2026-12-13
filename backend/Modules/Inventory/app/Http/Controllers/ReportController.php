@@ -265,13 +265,14 @@ class ReportController extends Controller
     {
         $perPage = 50;
 
-        // Weighted average cost per product (subquery runs once)
+        // Weighted average cost per product (subquery runs once). Transfer of Goods
+        // rows only move stock between stores, so they are left out of the average.
         $wacSubquery = DB::raw(
-            '(SELECT product_id,
+            "(SELECT product_id,
                      SUM(qty_in * unit_price) / NULLIF(SUM(qty_in), 0) AS avg_unit_cost
               FROM inv_stock_transactions
-              WHERE qty_in > 0
-              GROUP BY product_id) AS wac'
+              WHERE qty_in > 0 AND reference_type <> 'stock_transfer'
+              GROUP BY product_id) AS wac"
         );
 
         $query = DB::table('inv_product_location_stores as pls')
@@ -1110,6 +1111,7 @@ class ReportController extends Controller
             'category_id'           => ['nullable', 'integer', 'exists:inv_categories,id'],
             'attribute_id'          => ['nullable', 'integer', 'exists:inv_attributes,id'],
             'location_id'           => ['nullable', 'integer', 'exists:inv_locations,id'],
+            'store_id'              => ['nullable', 'integer', 'exists:inv_stores,id'],
             'include_selling_price' => ['nullable', 'boolean'],
             ...VariantReportFilters::rules(),
         ]);
@@ -1119,6 +1121,7 @@ class ReportController extends Controller
             'category_id'           => $request->integer('category_id') ?: null,
             'attribute_id'          => $request->integer('attribute_id') ?: null,
             'location_id'           => $request->integer('location_id') ?: null,
+            'store_id'              => $request->integer('store_id') ?: null,
             'include_selling_price' => $request->boolean('include_selling_price'),
         ] + VariantReportFilters::fromRequest($request)));
     }

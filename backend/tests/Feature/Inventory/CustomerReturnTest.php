@@ -24,6 +24,7 @@ use Modules\Inventory\Services\CustomerReceiptService;
 use Modules\Inventory\Services\OutstandingSummaryReportService;
 use Modules\Inventory\Services\SalesByItemSummaryService;
 use Spatie\Permission\Models\Permission;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 /**
@@ -35,6 +36,7 @@ use Tests\TestCase;
 class CustomerReturnTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
 
     private const RETURN_PERMISSIONS = [
         'view_customer_returns', 'create_customer_returns', 'edit_customer_returns',
@@ -192,8 +194,7 @@ class CustomerReturnTest extends TestCase
     {
         $product = Product::factory()->create();
 
-        // A location-less pool satisfies the SO-stage stock check; the DO ships from the store.
-        ProductLocationStore::create(['product_id' => $product->id, 'store_id' => null, 'location_id' => null, 'current_stock' => 100000]);
+        // The SO sells from, and the DO ships from, this store.
         ProductLocationStore::create(['product_id' => $product->id, 'store_id' => $this->storeId, 'location_id' => $this->locationId, 'current_stock' => 100]);
 
         $so = $this->confirmedSo([[
@@ -214,7 +215,7 @@ class CustomerReturnTest extends TestCase
     /** @param array<int, array<string, mixed>> $items */
     private function confirmedSo(array $items): SalesOrder
     {
-        $response = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        $response = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->sellFrom() + [
             'order_date'      => '2026-07-09',
             'customer_id'     => $this->customer->id,
             'sales_person_id' => $this->user->id,
@@ -596,7 +597,7 @@ class CustomerReturnTest extends TestCase
         $line = ['product_id' => $sale['product']->id, 'unit_price' => 120, 'piece_codes' => [$roll->piece_code]];
         $this->confirmedSo([$line]);
 
-        $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->sellFrom() + [
             'order_date'      => '2026-07-20',
             'customer_id'     => $this->customer->id,
             'sales_person_id' => $this->user->id,

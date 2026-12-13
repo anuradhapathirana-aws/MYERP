@@ -15,11 +15,13 @@ use Modules\Inventory\Models\GrnItemPiece;
 use Modules\Inventory\Models\Product;
 use Modules\Inventory\Models\SalesOrder;
 use Spatie\Permission\Models\Permission;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 class InvoiceTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
 
     private User $user;
     private CustomerMaster $customer;
@@ -84,17 +86,19 @@ class InvoiceTest extends TestCase
                 'weight'      => $weight,
                 'piece_code'  => sprintf('%s-I001-P%03d', $grn->grn_no, $i + 1),
                 'status'      => GrnItemPiece::STATUS_IN_STOCK,
+                'store_id'    => $this->sellFrom()['store_id'],
+                'location_id' => $this->sellFrom()['location_id'],
             ]);
         }
 
         // Simulate the GRN-posted stock balance so DO confirm passes availability
         $pivot = \Modules\Inventory\Models\ProductLocationStore::firstOrCreate(
-            ['product_id' => $product->id, 'store_id' => null, 'location_id' => null],
+            ['product_id' => $product->id] + $this->sellFrom(),
             ['current_stock' => 0],
         );
         $pivot->increment('current_stock', array_sum($weights));
 
-        $response = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        $response = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->sellFrom() + [
             'order_date'       => '2026-07-09',
             'customer_id'      => $this->customer->id,
             'sales_person_id'  => $this->user->id,

@@ -47,6 +47,7 @@ class PermissionController extends Controller
                 'grns'                  => ['label' => 'Goods Received Notes',   'actions' => ['view', 'create', 'edit', 'delete', 'confirm']],
                 'costings'              => ['label' => 'Costings',              'actions' => ['view', 'create', 'edit', 'delete', 'confirm']],
                 'stock_reconciliations' => ['label' => 'Stock Reconciliations', 'actions' => ['view', 'create', 'edit', 'delete', 'approve']],
+                'stock_transfers'       => ['label' => 'Transfer of Goods',     'actions' => ['view', 'create', 'edit', 'delete', 'dispatch', 'receive']],
                 'costing_expense_types' => ['label' => 'Costing Expense Types', 'actions' => ['manage']],
                 'sales_orders'          => ['label' => 'Sales Orders',          'actions' => ['view', 'create', 'edit', 'delete']],
                 'delivery_orders'       => ['label' => 'Delivery Orders',       'actions' => ['view', 'create', 'edit', 'delete']],

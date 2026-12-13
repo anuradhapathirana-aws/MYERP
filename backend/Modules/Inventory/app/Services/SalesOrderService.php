@@ -85,6 +85,8 @@ class SalesOrderService
             'customer',
             'salesPerson',
             'orderTakenBy',
+            'store:id,store_name',
+            'location:id,location_name',
             'deliveryOrders',
             'invoices',
         ])->findOrFail($id);
@@ -111,6 +113,8 @@ class SalesOrderService
                 'transaction_date' => $data->transactionDate,
                 'order_source'     => $data->orderSource,
                 'delivery_address' => $data->deliveryAddress,
+                'location_id'      => $data->locationId,
+                'store_id'         => $data->storeId,
                 'transport_charge' => $data->transportCharge,
                 'status'           => $data->status
                                           ? SalesOrderStatus::from($data->status)
@@ -153,6 +157,8 @@ class SalesOrderService
                     'transaction_date' => $data->transactionDate,
                     'order_source'     => $data->orderSource,
                     'delivery_address' => $data->deliveryAddress,
+                    'location_id'      => $data->locationId,
+                    'store_id'         => $data->storeId,
                     'transport_charge' => $data->transportCharge,
                     'remarks'          => $data->remarks,
                 ]);
@@ -210,9 +216,9 @@ class SalesOrderService
      *
      * @return array<string, mixed>
      */
-    public function scanPiece(string $pieceCode): array
+    public function scanPiece(string $pieceCode, ?int $storeId = null, ?int $locationId = null): array
     {
-        $piece = GrnItemPiece::with(['product.baseUnit', 'grnItem.unit', 'grnItem.attribute'])
+        $piece = GrnItemPiece::with(['product.baseUnit', 'grnItem.unit', 'grnItem.attribute', 'store:id,store_name'])
             ->where('piece_code', $pieceCode)
             ->firstOrFail();
 
@@ -231,6 +237,10 @@ class SalesOrderService
         } elseif ($product?->not_allow_direct_sale) {
             $available = false;
             $reason    = 'Product is not allowed for direct sale.';
+        } elseif (! $this->pieceIsInStore($piece, $storeId, $locationId)) {
+            $available = false;
+            $reason    = "Roll {$piece->piece_code} is in " . ($piece->store?->store_name ?? 'another store')
+                . ', not in the store this order sells from.';
         }
 
         return [
@@ -278,7 +288,7 @@ class SalesOrderService
      *
      * @return array{pieces: array<int, array<string, mixed>>, count: int, total_weight: float}
      */
-    public function availablePieces(int $productId): array
+    public function availablePieces(int $productId, ?int $storeId = null, ?int $locationId = null): array
     {
         // Rolls of the same GRN line share a price — resolve once per grn_item.
         $priceCache = [];
@@ -290,6 +300,8 @@ class SalesOrderService
         $pieces = GrnItemPiece::with(['grnItem.attribute', 'grn', 'store', 'location'])
             ->where('product_id', $productId)
             ->where('status', GrnItemPiece::STATUS_IN_STOCK)
+            ->when($storeId !== null, fn ($q) => $q->where('store_id', $storeId))
+            ->when($locationId !== null, fn ($q) => $q->where('location_id', $locationId))
             ->whereNotNull('piece_code')
             // Not "> 0": an offcut of 0.000008 m displays as 0.0000 and can never be sold,
             // so listing it only invites the user to pick a roll that gives them nothing.
@@ -383,7 +395,7 @@ class SalesOrderService
         $this->releaseAllPieces($so);
         $so->items()->delete();
 
-        $this->rejectManualLinesForRollTrackedProducts($items);
+        $this->rejectManualLinesForRollTrackedProducts($items, $so->store_id, $so->location_id);
 
         $products = Product::whereIn(
             'id',
@@ -463,7 +475,7 @@ class SalesOrderService
      *
      * @param array<array<string, mixed>> $items
      */
-    private function rejectManualLinesForRollTrackedProducts(array $items): void
+    private function rejectManualLinesForRollTrackedProducts(array $items, ?int $storeId, ?int $locationId): void
     {
         $manualProductIds = collect($items)
             ->filter(fn (array $row) => !empty($row['product_id'])
@@ -481,17 +493,27 @@ class SalesOrderService
         // Quantity-tracked products are always sold by typed quantity.
         $rollProductIds = Product::rollTrackedIds($manualProductIds->all());
 
+        // Only rolls in the order's own store count: rolls elsewhere cannot be picked,
+        // so a typed quantity is the only way to sell the store's (roll-less) stock.
         $blockedProductId = GrnItemPiece::whereIn('product_id', $rollProductIds)
             ->where('status', GrnItemPiece::STATUS_IN_STOCK)
+            ->when($storeId !== null, fn ($q) => $q->where('store_id', $storeId))
+            ->when($locationId !== null, fn ($q) => $q->where('location_id', $locationId))
             ->value('product_id');
 
         if ($blockedProductId !== null) {
             $name = Product::where('id', $blockedProductId)->value('name') ?? "Product #{$blockedProductId}";
-            abort(422, "{$name} has rolls in stock — select the rolls for this line instead of typing a quantity.");
+            abort(422, "{$name} has rolls in stock in this store — select the rolls for this line instead of typing a quantity.");
         }
     }
 
-    /** @param array<string> $codes */
+    /** A roll may only be sold from the order's store (no store = legacy order, any). */
+    private function pieceIsInStore(GrnItemPiece $piece, ?int $storeId, ?int $locationId): bool
+    {
+        return ($storeId === null || (int) $piece->store_id === $storeId)
+            && ($locationId === null || (int) $piece->location_id === $locationId);
+    }
+
     /**
      * What this roll's shipment cost, per the product's stocking UOM.
      *
@@ -549,6 +571,9 @@ class SalesOrderService
             }
             if ((int) $piece->product_id !== (int) $item->product_id) {
                 abort(422, "Piece {$piece->piece_code} does not belong to the selected product.");
+            }
+            if (! $this->pieceIsInStore($piece, $so->store_id, $so->location_id)) {
+                abort(422, "Roll {$piece->piece_code} is not in the store this order sells from — pick a roll from that store or move it there with a Transfer of Goods.");
             }
             if ((float) ($piece->weight ?? 0) <= 0) {
                 abort(422, "Piece {$piece->piece_code} has no recorded weight.");

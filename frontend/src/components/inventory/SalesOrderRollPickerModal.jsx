@@ -23,6 +23,7 @@ export default function SalesOrderRollPickerModal({
   initialPieces,      // rolls already on this line: [{piece_code, weight, roll_no, grn_unit_price, attribute_id, color}] — pre-checked
   initialAttributeId, // colour chosen on the line — opens the picker pre-filtered to that colour
   disabledCodes,      // roll codes on OTHER lines of this order (greyed out)
+  scope,              // { storeId, locationId } — only rolls in the order's store are offered
   onApply,            // (pieces: [{piece_code, weight, roll_no, grn_unit_price, attribute_id, color}]) => void
   onClose,
 }) {
@@ -33,8 +34,8 @@ export default function SalesOrderRollPickerModal({
   const [colorError, setColorError]     = useState('')
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['so-available-pieces', product.id],
-    queryFn:  () => getAvailablePieces(product.id),
+    queryKey: ['so-available-pieces', product.id, scope?.storeId ?? null, scope?.locationId ?? null],
+    queryFn:  () => getAvailablePieces(product.id, scope ?? {}),
     staleTime: 0,
   })
 
@@ -213,7 +214,7 @@ export default function SalesOrderRollPickerModal({
           )}
           {isError && <div className="py-10 text-center text-xs text-red-500">Failed to load available rolls.</div>}
           {!isLoading && !isError && rolls.length === 0 && (
-            <div className="py-10 text-center text-xs text-slate-400">No rolls in stock for this product.</div>
+            <div className="py-10 text-center text-xs text-slate-400">No rolls of this product in stock in this store.</div>
           )}
           {!isLoading && !isError && rolls.length > 0 && (
             <table className="w-full text-xs">

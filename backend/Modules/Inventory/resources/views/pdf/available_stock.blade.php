@@ -96,6 +96,10 @@
       <td class="info-label">Generated Time :</td>
       <td class="info-value">{{ $header['generated_at'] }}</td>
     </tr>
+    <tr>
+      <td class="info-label">Store :</td>
+      <td class="info-value" colspan="5">{{ $header['store_name'] ?? 'All' }}</td>
+    </tr>
     @if(!empty($header['item_type_label']) || !empty($header['attribute_values_label']))
     <tr>
       <td class="info-label">Item Type :</td>

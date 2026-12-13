@@ -72,7 +72,7 @@ class AvailableStockReportService
      * Build the report dataset (header block, product+colour rows, summary). Shared by the
      * JSON, PDF and CSV endpoints so the aggregation exists exactly once.
      *
-     * @param array{product_id?:int|null, category_id?:int|null, attribute_id?:int|null, location_id?:int|null, include_selling_price?:bool} $filters
+     * @param array{product_id?:int|null, category_id?:int|null, attribute_id?:int|null, location_id?:int|null, store_id?:int|null, include_selling_price?:bool} $filters
      * @return array<string, mixed>
      */
     public function build(array $filters): array
@@ -81,6 +81,7 @@ class AvailableStockReportService
         $categoryId  = !empty($filters['category_id']) ? (int) $filters['category_id'] : null;
         $attributeId = !empty($filters['attribute_id']) ? (int) $filters['attribute_id'] : null;
         $locationId  = !empty($filters['location_id']) ? (int) $filters['location_id'] : null;
+        $storeId     = !empty($filters['store_id']) ? (int) $filters['store_id'] : null;
         $withPrice   = (bool) ($filters['include_selling_price'] ?? false);
 
         $query = DB::table('inv_stock_transactions as st')
@@ -97,7 +98,10 @@ class AvailableStockReportService
             ->when($attributeId, fn ($q) => $q->where('st.attribute_id', $attributeId))
             // No location filter = balance across every location, which is what
             // "available" means to someone deciding whether an order can be met at all.
-            ->when($locationId, fn ($q) => $q->where('st.location_id', $locationId));
+            ->when($locationId, fn ($q) => $q->where('st.location_id', $locationId))
+            // Store narrows to one warehouse — the stock a Sales Order selling from that
+            // store can actually draw on. Ledger rows carry the store they moved in/out of.
+            ->when($storeId, fn ($q) => $q->where('st.store_id', $storeId));
 
         VariantReportFilters::apply($query, $filters, 'p', 'st.variant_id', 'st.attribute_id');
 
@@ -162,7 +166,7 @@ class AvailableStockReportService
         })->all();
 
         return [
-            'header'  => $this->buildHeader($productId, $categoryId, $attributeId, $locationId, $withPrice, count($rows)) + [
+            'header'  => $this->buildHeader($productId, $categoryId, $attributeId, $locationId, $storeId, $withPrice, count($rows)) + [
                 'item_type_label'        => VariantReportFilters::itemTypeLabel($filters['item_type'] ?? null),
                 'attribute_values_label' => VariantReportFilters::attributeValuesLabel($filters),
             ],
@@ -298,10 +302,12 @@ class AvailableStockReportService
         ?int $categoryId,
         ?int $attributeId,
         ?int $locationId,
+        ?int $storeId,
         bool $withPrice,
         int $rowCount,
     ): array {
         $location  = $locationId ? Location::with('company')->find($locationId) : null;
+        $store     = $storeId ? DB::table('inv_stores')->where('id', $storeId)->first(['store_name']) : null;
         $category  = $categoryId ? DB::table('inv_categories')->where('id', $categoryId)->first(['category_name']) : null;
         $attribute = $attributeId ? DB::table('inv_attributes')->where('id', $attributeId)->first(['attribute_name']) : null;
         $product   = $productId ? DB::table('inv_products')->where('id', $productId)->first(['product_code', 'name']) : null;
@@ -317,6 +323,7 @@ class AvailableStockReportService
                 : null,
             'company_email'   => $company->company_email ?? null,
             'location_name'   => $location?->location_name,
+            'store_name'      => $store->store_name ?? null,
             'category_name'   => $category->category_name ?? null,
             'attribute_name'  => $attribute->attribute_name ?? null,
             'product_name'    => $product ? trim("{$product->product_code} - {$product->name}") : null,

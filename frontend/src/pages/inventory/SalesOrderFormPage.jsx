@@ -28,6 +28,8 @@ import { getAllUnitTypesFlat } from '../../api/unitTypes'
 import { getAllAttributeTypes } from '../../api/attributeTypes'
 import { getAllAttributes } from '../../api/attributes'
 import { getProformaRecall } from '../../api/proformaInvoices'
+import { getAllLocations } from '../../api/locations'
+import { getAllStores } from '../../api/stores'
 import { usePermissions } from '../../hooks/usePermissions'
 import Breadcrumb from '../../components/Breadcrumb'
 import KeyboardShortcuts from '../../components/ui/KeyboardShortcuts'
@@ -258,9 +260,10 @@ function isColorAttributeTypeName(name) {
 // Quantity-tracked products (finished goods, …) are sold by typed qty + colour — no rolls.
 const isQtyRow = (row) => row.stock_tracking === 'quantity'
 
-// Fetch a quantity line's colour-wise stock into row.colour_stock.
-function loadColourStock(setItems, rowKey, productId) {
-  getColourStock(productId)
+// Fetch a quantity line's colour-wise stock (in the order's store) into row.colour_stock.
+// scope: { storeId, locationId } — the store the order sells from.
+function loadColourStock(setItems, rowKey, productId, scope = {}) {
+  getColourStock(productId, scope)
     .then((rows) => {
       const map = colourStockMap(rows)
       setItems((prev) => prev.map((row) => row._key === rowKey ? { ...row, colour_stock: map } : row))
@@ -272,10 +275,10 @@ function loadColourStock(setItems, rowKey, productId) {
 // the variant decides the colour, the stock and the default price.
 const hasVariants = (row) => row.variant_options?.length > 0
 
-// Fetch a quantity product's variants (all-store stock + default price) into row.variant_options.
-// Resolves once the row knows whether it has variants.
-function loadVariantOptions(setItems, rowKey, productId) {
-  return getProductVariants(productId)
+// Fetch a quantity product's variants (stock in the order's store + default price) into
+// row.variant_options. Resolves once the row knows whether it has variants.
+function loadVariantOptions(setItems, rowKey, productId, scope = {}) {
+  return getProductVariants(productId, scope)
     .then((variants) => {
       setItems((prev) => prev.map((row) => row._key === rowKey
         ? { ...row, variant_options: variants, ...(variants.length > 0 ? { color_options: [] } : {}) }
@@ -380,6 +383,8 @@ const EMPTY_FORM = {
   delivery_address: '',
   remarks:          '',
   transport_charge: '',
+  location_id:      '',
+  store_id:         '',
 }
 
 export default function SalesOrderFormPage() {
@@ -435,6 +440,24 @@ export default function SalesOrderFormPage() {
   const { data: users        = [] } = useQuery({ queryKey: ['users-all'],         queryFn: getUsersAll,         staleTime: 5 * 60 * 1000 })
   const { data: orderSources = [] } = useQuery({ queryKey: ['so-order-sources'],  queryFn: getOrderSources,     staleTime: Infinity })
   const { data: unitTypes    = [] } = useQuery({ queryKey: ['unit-types-flat'],   queryFn: getAllUnitTypesFlat, staleTime: 5 * 60 * 1000 })
+  const { data: locations    = [] } = useQuery({ queryKey: ['locations-all'],     queryFn: getAllLocations,     staleTime: 5 * 60 * 1000 })
+  const { data: stores       = [] } = useQuery({ queryKey: ['stores-all'],        queryFn: getAllStores,        staleTime: 5 * 60 * 1000 })
+
+  /* ── The store the order sells from ───────────────────────────
+   * Its rolls are the only ones offered and its stock is what every line is checked
+   * against. Only one location (or one store in it)? Used without asking. A store
+   * with no location of its own may serve any location. */
+  const locationId = form.location_id || (locations.length === 1 ? String(locations[0].id) : '')
+  const locationStores = useMemo(
+    () => stores.filter((s) => s.is_active !== false && (s.location_id == null || !locationId || String(s.location_id) === String(locationId))),
+    [stores, locationId],
+  )
+  const storeId = form.store_id || (locationId && locationStores.length === 1 ? String(locationStores[0].id) : '')
+  const storeName = stores.find((s) => String(s.id) === String(storeId))?.store_name ?? ''
+  const stockScope = useMemo(() => (storeId && locationId ? { storeId, locationId } : {}), [storeId, locationId])
+  // Async loaders read the CURRENT store through this ref (never a stale closure).
+  const scopeRef = useRef(stockScope)
+  useEffect(() => { scopeRef.current = stockScope }, [stockScope])
 
   // Colour options for manual (no-roll) lines — same source as the PO form:
   // the product's own "Product Attributes" filtered to Color/Colour types.
@@ -647,8 +670,14 @@ export default function SalesOrderFormPage() {
       delivery_address: so.delivery_address ?? '',
       remarks:          so.remarks          ?? '',
       transport_charge: so.transport_charge ? String(so.transport_charge) : '',
+      location_id:      so.location_id != null ? String(so.location_id) : '',
+      store_id:         so.store_id != null ? String(so.store_id) : '',
     })
     setStatus(so.status ?? 'draft')
+    // Stock below is read for the order's own store (all stores on a legacy order).
+    const soScope = so.store_id != null && so.location_id != null
+      ? { storeId: String(so.store_id), locationId: String(so.location_id) }
+      : {}
     if (so.items?.length) {
       const newItems = so.items.map((it) => ({
         _key:         it.id,
@@ -702,14 +731,14 @@ export default function SalesOrderFormPage() {
         so.items.filter((it) => it.product?.allow_minus).map((it) => it.product_id)
       )
       newItems.filter((r) => r.pieces.length === 0 && r.product_id && !allowMinusIds.has(r.product_id)).forEach((r) => {
-        getProductStock(r.product_id).then(({ total_stock }) => {
+        getProductStock(r.product_id, soScope.storeId, soScope.locationId).then(({ total_stock }) => {
           const stock = Number(total_stock) || 0
           setItems((prev) => prev.map((row) => row._key === r._key ? { ...row, available_stock: stock } : row))
         }).catch(() => { /* silent — server guard still applies on save */ })
-        if (isQtyRow(r)) loadColourStock(setItems, r._key, r.product_id)
+        if (isQtyRow(r)) loadColourStock(setItems, r._key, r.product_id, soScope)
       })
       // Variant products: load their variants (stock + price) for the picker
-      newItems.filter((r) => isQtyRow(r) && r.product_id).forEach((r) => loadVariantOptions(setItems, r._key, r.product_id))
+      newItems.filter((r) => isQtyRow(r) && r.product_id).forEach((r) => loadVariantOptions(setItems, r._key, r.product_id, soScope))
       if (so.items.some((it) => parseFloat(it.discount) > 0)) setDiscountEnabled(true)
       if (so.items.some((it) => parseFloat(it.tax) > 0))      setTaxEnabled(true)
     }
@@ -735,6 +764,53 @@ export default function SalesOrderFormPage() {
       // Delivery address always follows the selected customer's shipping address
       delivery_address: customer ? (customer.shipping_address || '') : f.delivery_address,
     }))
+  }
+
+  /* ── Changing the store the order sells from ────────────────────
+   * Rolls picked from the old store cannot ship from the new one, so they are taken
+   * off (after asking), and every line's stock is re-read for the new store. */
+  const changeStore = async (patch) => {
+    const nextLocation = patch.location_id !== undefined ? patch.location_id : locationId
+    const nextStore    = patch.store_id !== undefined ? patch.store_id : storeId
+    const hasRolls     = items.some((r) => r.pieces.length > 0)
+
+    if (hasRolls) {
+      const ok = await confirmAction({
+        title: 'Change store?',
+        message: 'Rolls already picked from the current store will be removed from this order.',
+        confirmText: 'Yes, Change',
+        confirmColor: '#d97706',
+        icon: 'warning',
+      })
+      if (!ok) return
+    }
+
+    setForm((f) => ({ ...f, ...patch }))
+    setErrors((er) => ({ ...er, location_id: undefined, store_id: undefined }))
+
+    const scope = nextStore && nextLocation ? { storeId: nextStore, locationId: nextLocation } : {}
+    setItems((prev) => prev.map((r) => r.pieces.length > 0
+      ? { ...r, pieces: [], quantity: '', available_count: null, available_weight: 0 }
+      : { ...r, available_stock: null, colour_stock: null }))
+
+    if (!scope.storeId) return
+    items.filter((r) => r.product_id).forEach((r) => {
+      if (isQtyRow(r)) {
+        if (!r.allow_minus) loadColourStock(setItems, r._key, r.product_id, scope)
+        loadVariantOptions(setItems, r._key, r.product_id, scope)
+      } else {
+        getAvailablePieces(r.product_id, scope)
+          .then(({ count, total_weight }) => setItems((prev) => prev.map((row) =>
+            row._key === r._key ? { ...row, available_count: count, available_weight: total_weight } : row)))
+          .catch(() => { /* silent — server guard still applies on save */ })
+      }
+      if (!r.allow_minus) {
+        getProductStock(r.product_id, scope.storeId, scope.locationId)
+          .then(({ total_stock }) => setItems((prev) => prev.map((row) =>
+            row._key === r._key ? { ...row, available_stock: Number(total_stock) || 0 } : row)))
+          .catch(() => { /* silent — server guard still applies on save */ })
+      }
+    })
   }
 
   /* ── Piece scanning (keyboard-wedge: scanner types the code + Enter) ── */
@@ -806,7 +882,12 @@ export default function SalesOrderFormPage() {
         return
       }
 
-      const scan = await scanSalesPiece(code)
+      if (!scopeRef.current.storeId) {
+        showWarning('Select the Location and Store this order sells from before scanning.')
+        return
+      }
+
+      const scan = await scanSalesPiece(code, scopeRef.current)
 
       if (!scan.available) {
         showError(scan.unavailable_reason || `Piece ${code} is not available.`)
@@ -876,6 +957,12 @@ export default function SalesOrderFormPage() {
   }
 
   const selectProduct = (rowKey, product) => {
+    // Stock and rolls are read for the order's store, so it comes first.
+    if (!scopeRef.current.storeId) {
+      showWarning('Select the Location and Store this order sells from first.')
+      setProductSearch({ key: null, query: '', results: [], open: false })
+      return
+    }
     const defaultUnitTypeId = product.base_unit_type_id ?? product.cost_details?.[0]?.unit_type_id
     setItems((prev) => prev.map((row) =>
       row._key === rowKey
@@ -951,26 +1038,26 @@ export default function SalesOrderFormPage() {
         row._key === rowKey ? { ...row, available_count: 0, available_weight: 0 } : row
       ))
       if (!product.allow_minus) {
-        getProductStock(product.id)
+        getProductStock(product.id, scopeRef.current.storeId, scopeRef.current.locationId)
           .then(({ total_stock }) => {
             const stock = Number(total_stock) || 0
             setItems((prev) => prev.map((row) => row._key === rowKey ? { ...row, available_stock: stock } : row))
           })
           .catch(() => { /* silent — server guard still applies on save */ })
-        loadColourStock(setItems, rowKey, product.id)
+        loadColourStock(setItems, rowKey, product.id, scopeRef.current)
       }
       // Focus the Colour / Variant cell only once the variants are known — focusing it
       // earlier opens the plain Colour pad, which the Variant picker then replaces,
       // closing the pad before anything can be picked.
-      loadVariantOptions(setItems, rowKey, product.id)
+      loadVariantOptions(setItems, rowKey, product.id, scopeRef.current)
         .finally(() => setTimeout(() => focusCell(rowKey, 'color'), 50))
       return
     }
 
-    getAvailablePieces(product.id)
+    getAvailablePieces(product.id, scopeRef.current)
       .then(({ pieces, count, total_weight }) => {
         if (count === 0) {
-          showWarning(`No rolls available in stock for ${product.name}.`)
+          showWarning(`No rolls of ${product.name} in stock${storeName ? ` in ${storeName}` : ''}.`)
         }
         const stockColors = new Map()
         pieces.forEach((p) => {
@@ -994,7 +1081,7 @@ export default function SalesOrderFormPage() {
         // any"). allow_minus products are exempt — that flag is the existing, deliberate
         // way to let a product be sold below zero stock.
         if (count === 0 && !product.allow_minus) {
-          getProductStock(product.id)
+          getProductStock(product.id, scopeRef.current.storeId, scopeRef.current.locationId)
             .then(({ total_stock }) => {
               const stock = Number(total_stock) || 0
               setItems((prev) => prev.map((row) =>
@@ -1079,7 +1166,8 @@ export default function SalesOrderFormPage() {
   const recallAppliedRef = useRef(false)
 
   useEffect(() => {
-    if (!recall || recallAppliedRef.current || customers.length === 0 || unitTypes.length === 0) return
+    // Lines are recalled against the order's store, so it must be known first.
+    if (!recall || recallAppliedRef.current || customers.length === 0 || unitTypes.length === 0 || !storeId) return
     recallAppliedRef.current = true
 
     const pf       = recall.proforma
@@ -1141,7 +1229,7 @@ export default function SalesOrderFormPage() {
          Roll weights are in the stocking UOM; the quote may be in another unit. */
       let available
       try {
-        available = await getAvailablePieces(product.id)
+        available = await getAvailablePieces(product.id, scopeRef.current)
       } catch {
         return
       }
@@ -1199,7 +1287,7 @@ export default function SalesOrderFormPage() {
           showWarning(`Not enough rolls in stock for: ${shortfalls.join(', ')} — adjust with Select Rolls.`)
         }
       })
-  }, [recall, customers, unitTypes])
+  }, [recall, customers, unitTypes, storeId])
 
   /* ── Row helpers ──────────────────────────────────────────── */
   const addManualRow = useCallback(() => {
@@ -1299,6 +1387,11 @@ export default function SalesOrderFormPage() {
     if (!form.sales_person_id)
       clientErrors.sales_person_id = ['Sales person is required.']
 
+    if (!locationId)
+      clientErrors.location_id = ['Location is required.']
+    else if (!storeId)
+      clientErrors.store_id = ['Store is required.']
+
     // Roll lines carry a real quantity now (auto-filled from the rolls, then editable),
     // so every line needs one — a blank roll line is no longer "sell them whole".
     const validItems = items.filter((r) => r.product_id && parseFloat(r.quantity) > 0)
@@ -1379,6 +1472,8 @@ export default function SalesOrderFormPage() {
       order_taken_by:   form.order_taken_by  ? parseInt(form.order_taken_by)  : null,
       sales_person_id:  parseInt(form.sales_person_id),
       delivery_address: form.delivery_address.trim() || null,
+      location_id:      locationId ? parseInt(locationId) : null,
+      store_id:         storeId    ? parseInt(storeId)    : null,
       transport_charge: transportCharge,
       remarks:          form.remarks.trim()          || null,
       status:           saveStatus,
@@ -2130,6 +2225,32 @@ export default function SalesOrderFormPage() {
                 {err('customer_id') && <p className={ERR_CLS}>{err('customer_id')}</p>}
               </div>
               <div>
+                <label className={LABEL_CLS}>Location <span className="text-red-500 normal-case font-bold">*</span></label>
+                <select
+                  className={err('location_id') ? SELECT_ERR_CLS : SELECT_CLS}
+                  value={locationId}
+                  onChange={(e) => changeStore({ location_id: e.target.value, store_id: '' })}
+                >
+                  <option value="">— Select —</option>
+                  {locations.map((l) => <option key={l.id} value={l.id}>{l.location_name ?? l.name}</option>)}
+                </select>
+                {err('location_id') && <p className={ERR_CLS}>{err('location_id')}</p>}
+              </div>
+              <div>
+                <label className={LABEL_CLS} title="Rolls and stock are taken from this store; the delivery order ships from it">
+                  Sell From Store <span className="text-red-500 normal-case font-bold">*</span>
+                </label>
+                <select
+                  className={err('store_id') ? SELECT_ERR_CLS : SELECT_CLS}
+                  value={storeId}
+                  onChange={(e) => changeStore({ store_id: e.target.value })}
+                >
+                  <option value="">— Select —</option>
+                  {locationStores.map((st) => <option key={st.id} value={st.id}>{st.store_name}</option>)}
+                </select>
+                {err('store_id') && <p className={ERR_CLS}>{err('store_id')}</p>}
+              </div>
+              <div>
                 <label className={LABEL_CLS}>Order Source</label>
                 <select className={SELECT_CLS} value={form.order_source} onChange={setField('order_source')}>
                   <option value="">— Select —</option>
@@ -2314,6 +2435,7 @@ export default function SalesOrderFormPage() {
             initialPieces={pickerRow.pieces}
             initialAttributeId={pickerRow.attribute_id}
             disabledCodes={otherLineCodes}
+            scope={stockScope}
             onApply={(pieces) => applyPickedRolls(rollPickerKey, pieces)}
             onClose={() => setRollPickerKey(null)}
           />

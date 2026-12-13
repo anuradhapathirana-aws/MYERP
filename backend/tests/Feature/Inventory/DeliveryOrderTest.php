@@ -18,11 +18,29 @@ use Modules\Inventory\Models\SalesOrder;
 use Modules\Inventory\Models\SalesOrderItem;
 use Modules\Inventory\Models\StockTransaction;
 use Spatie\Permission\Models\Permission;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 class DeliveryOrderTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
+
+    /**
+     * The store a sales order sells from: the one its rolls sit in, else the
+     * test's selling store.
+     *
+     * @param array<GrnItemPiece> $pieces
+     * @return array{store_id:int, location_id:int}
+     */
+    private function soStore(array $pieces = []): array
+    {
+        $piece = $pieces[0] ?? null;
+
+        return $piece !== null && $piece->store_id !== null
+            ? ['store_id' => (int) $piece->store_id, 'location_id' => (int) $piece->location_id]
+            : $this->sellFrom();
+    }
 
     private User $user;
     private CustomerMaster $customer;
@@ -109,6 +127,10 @@ class DeliveryOrderTest extends TestCase
         static $seq = 0;
         $seq++;
 
+        // Rolls always sit in a store; a sales order sells from that store.
+        $storeId    ??= $this->sellFrom()['store_id'];
+        $locationId ??= $this->sellFrom()['location_id'];
+
         $grn = GoodsReceivedNote::create([
             'grn_no'   => sprintf('GRN-2026-%04d', $seq),
             'grn_date' => '2026-07-01',
@@ -155,7 +177,7 @@ class DeliveryOrderTest extends TestCase
     private function makeConfirmedSoWithRolls(Product $product, array $pieces, float $unitPrice = 1000.0): SalesOrder
     {
         $response = $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', $this->soStore($pieces) + [
                 'order_date'       => '2026-07-09',
                 'transaction_date' => '2026-07-08',
                 'customer_id'      => $this->customer->id,
@@ -181,12 +203,12 @@ class DeliveryOrderTest extends TestCase
         // without touching the store/location-specific balance the DO-stage tests below
         // exercise (Delivery Order stock checks are scoped to one exact store + location).
         ProductLocationStore::firstOrCreate(
-            ['product_id' => $product->id, 'store_id' => null, 'location_id' => null],
+            ['product_id' => $product->id] + $this->sellFrom(),
             ['current_stock' => 100000],
         );
 
         $response = $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', $this->sellFrom() + [
                 'order_date'      => '2026-07-09',
                 'customer_id'     => $this->customer->id,
                 'sales_person_id' => $this->user->id,
@@ -304,7 +326,7 @@ class DeliveryOrderTest extends TestCase
         $product = Product::factory()->create();
         $seed    = $this->makeGrnWithPieces($product, [10.0]);
 
-        $response = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        $response = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->soStore($seed['pieces']) + [
             'order_date'      => '2026-07-09',
             'customer_id'     => $this->customer->id,
             'sales_person_id' => $this->user->id,
@@ -379,6 +401,8 @@ class DeliveryOrderTest extends TestCase
         $so      = $this->makeConfirmedSoManual($product, 50);
         $soItem  = $so->items()->first();
         [$storeId, $locationId] = $this->makeStoreAndLocation();
+        // Plenty in the ship-from store: only the SO remainder limits this.
+        ProductLocationStore::create(['product_id' => $product->id, 'store_id' => $storeId, 'location_id' => $locationId, 'current_stock' => 1000]);
 
         $this->actingAs($this->user)
             ->postJson('/api/v1/delivery-orders', array_merge(
@@ -443,7 +467,7 @@ class DeliveryOrderTest extends TestCase
 
         // Sell 25 of the 30 on the rack — the rolls cannot all ship whole, so one is cut.
         $response = $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', $this->soStore($seed['pieces']) + [
                 'order_date'      => '2026-07-09',
                 'customer_id'     => $this->customer->id,
                 'sales_person_id' => $this->user->id,
@@ -542,12 +566,33 @@ class DeliveryOrderTest extends TestCase
         $so      = $this->makeConfirmedSoManual($product, 50);
         [$storeId, $locationId] = $this->makeStoreAndLocation();
 
-        // No ProductLocationStore balance seeded — confirm must fail
+        // No balance in the ship-from store — the DO cannot even be saved.
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/delivery-orders', array_merge(
+                $this->doPayload($so, [['so_item_id' => $so->items()->first()->id, 'quantity' => 50]]),
+                ['store_id' => $storeId, 'location_id' => $locationId],
+            ))
+            ->assertStatus(422)
+            ->assertJsonPath('message', fn (string $m) => str_starts_with($m, "Insufficient stock for {$product->name} in the ship-from store: available 0.0000"));
+
+        $this->assertSame(0, StockTransaction::where('reference_type', 'sales_delivery')->count());
+    }
+
+    public function test_confirm_rechecks_the_ship_from_store_stock(): void
+    {
+        $product = Product::factory()->create(['allow_minus' => false]);
+        $so      = $this->makeConfirmedSoManual($product, 50);
+        [$storeId, $locationId] = $this->makeStoreAndLocation();
+        $pivot = ProductLocationStore::create(['product_id' => $product->id, 'store_id' => $storeId, 'location_id' => $locationId, 'current_stock' => 50]);
+
         $doId = $this->actingAs($this->user)
             ->postJson('/api/v1/delivery-orders', array_merge(
                 $this->doPayload($so, [['so_item_id' => $so->items()->first()->id, 'quantity' => 50]]),
                 ['store_id' => $storeId, 'location_id' => $locationId],
-            ))->json('data.id');
+            ))->assertCreated()->json('data.id');
+
+        // Stock leaves the store between saving and confirming the DO.
+        $pivot->update(['current_stock' => 10]);
 
         $this->actingAs($this->user)
             ->patchJson("/api/v1/delivery-orders/{$doId}/status", ['status' => 'confirmed'])

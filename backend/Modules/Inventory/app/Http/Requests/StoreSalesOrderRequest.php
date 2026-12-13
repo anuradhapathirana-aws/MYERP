@@ -13,10 +13,10 @@ use Modules\Inventory\Http\Requests\Concerns\ResolvesLineVariants;
 use Modules\Inventory\Models\GrnItemPiece;
 use Modules\Inventory\Models\Product;
 use Modules\Inventory\Models\ProductAttribute;
-use Modules\Inventory\Models\ProductLocationStore;
 use Modules\Inventory\Models\ProformaInvoiceItem;
-use Modules\Inventory\Services\ColourStockService;
-use Modules\Inventory\Services\VariantStockService;
+use Modules\Inventory\Models\Store;
+use Modules\Inventory\Services\StoreStockService;
+use Modules\Inventory\Services\UnitConversionService;
 
 class StoreSalesOrderRequest extends FormRequest
 {
@@ -54,6 +54,9 @@ class StoreSalesOrderRequest extends FormRequest
             'transport_charge' => ['nullable', 'numeric', 'min:0'],
             'remarks'          => ['nullable', 'string', 'max:2000'],
             'status'           => ['nullable', 'string', Rule::in(['draft', 'confirmed'])],
+            // The store / location the order sells from — its rolls and stock.
+            'location_id'      => ['required', 'integer', 'exists:inv_locations,id'],
+            'store_id'         => ['required', 'integer', 'exists:inv_stores,id'],
 
             'items'                 => ['required', 'array', 'min:1'],
             'items.*.product_id'    => ['required', 'integer', 'exists:inv_products,id'],
@@ -84,6 +87,23 @@ class StoreSalesOrderRequest extends FormRequest
     {
         $validator->after(fn (Validator $v) => $this->validateLineVariants($v));
 
+        // The store must be active and sit in the chosen location (a store with no
+        // location of its own may serve any).
+        $validator->after(function (Validator $v): void {
+            if ($v->errors()->hasAny(['store_id', 'location_id'])) {
+                return;
+            }
+            $store = Store::find((int) $this->input('store_id'), ['id', 'location_id', 'is_active']);
+            if ($store === null) {
+                return;
+            }
+            if (! $store->is_active) {
+                $v->errors()->add('store_id', 'This store is inactive.');
+            } elseif ($store->location_id !== null && (int) $store->location_id !== (int) $this->input('location_id')) {
+                $v->errors()->add('store_id', 'This store does not belong to the selected location.');
+            }
+        });
+
         $validator->after(function (Validator $v): void {
             $items      = (array) $this->input('items', []);
 
@@ -99,41 +119,44 @@ class StoreSalesOrderRequest extends FormRequest
                 ->where('not_allow_direct_sale', true)
                 ->pluck('name', 'id');
 
-            // Products with rolls currently in stock are already guarded by the roll
-            // picker — a manual-quantity line for them is rejected outright regardless
-            // of stock (see SalesOrderService::rejectManualLinesForRollTrackedProducts).
-            // "Roll-tracked" is not a static product flag in this system — every product
-            // gets roll/weight capture at GRN — so the only real signal is whether the
-            // product currently has any in-stock GrnItemPiece rows.
+            // The store the order sells from. Without a valid one there is nothing to
+            // check stock against (the rules above already report it).
+            $storeId    = (int) $this->input('store_id');
+            $locationId = (int) $this->input('location_id');
+            if ($v->errors()->hasAny(['store_id', 'location_id']) || $storeId <= 0 || $locationId <= 0) {
+                return;
+            }
+
+            // Products with rolls in stock IN THIS STORE are sold by picking those rolls
+            // (SalesOrderService::rejectManualLinesForRollTrackedProducts); the rolls
+            // themselves are checked against the store when they are allocated.
             $productsWithRolls = GrnItemPiece::whereIn('product_id', $productIds)
                 ->where('status', GrnItemPiece::STATUS_IN_STOCK)
+                ->where('store_id', $storeId)
+                ->where('location_id', $locationId)
                 ->distinct()
                 ->pluck('product_id');
 
-            // Everything else has no such guard, so it needs a real stock check here: a
-            // manual quantity line for a zero-stock product must be rejected. allow_minus
-            // products are exempt — that flag is the existing, deliberate way to let a
-            // product be sold/delivered below zero stock (enforced today at Delivery
-            // Order confirm), so it must still be placeable on an SO.
-            $checkableProducts = Product::whereIn('id', $productIds)
+            // Every other typed quantity must be covered by the store's own stock.
+            // allow_minus products are exempt — that flag is the existing, deliberate
+            // way to let a product be sold below zero stock.
+            $checkable = Product::with('baseUnit')
+                ->whereIn('id', $productIds)
                 ->whereNotIn('id', $productsWithRolls)
                 ->where('allow_minus', false)
-                ->pluck('name', 'id');
+                ->get()
+                ->keyBy('id');
 
             // Quantity-tracked products (finished goods, …) are stocked per colour:
-            // a product that offers colours needs one on every line, and the stock
-            // check is that colour's own balance, not the product total.
-            $rollProductIds     = Product::rollTrackedIds(array_map('intval', $productIds));
-            $colourProductIds   = ProductAttribute::colourProductIds(array_map('intval', $productIds));
-            $colourStock        = app(ColourStockService::class);
-            $variantStock       = app(VariantStockService::class);
+            // a product that offers colours needs one on every line.
+            $rollProductIds   = Product::rollTrackedIds(array_map('intval', $productIds));
+            $colourProductIds = ProductAttribute::colourProductIds(array_map('intval', $productIds));
+            $units            = app(UnitConversionService::class);
+            $storeStock       = app(StoreStockService::class);
 
-            $stockByProduct = $checkableProducts->isEmpty()
-                ? collect()
-                : ProductLocationStore::whereIn('product_id', $checkableProducts->keys())
-                    ->selectRaw('product_id, SUM(current_stock) as total_stock')
-                    ->groupBy('product_id')
-                    ->pluck('total_stock', 'product_id');
+            // Lines of the same product / colour / variant draw on one balance, so
+            // they are summed before comparing. key => [needed, first line index, field, line]
+            $needs = [];
 
             foreach ($items as $index => $item) {
                 $productId = (int) ($item['product_id'] ?? 0);
@@ -146,8 +169,8 @@ class StoreSalesOrderRequest extends FormRequest
                     continue;
                 }
 
-                $pieceCodes  = array_values(array_filter((array) ($item['piece_codes'] ?? [])));
-                $qty         = (float) ($item['quantity'] ?? 0);
+                $pieceCodes   = array_values(array_filter((array) ($item['piece_codes'] ?? [])));
+                $qty          = (float) ($item['quantity'] ?? 0);
                 $isQtyTracked = ! in_array($productId, $rollProductIds, true);
                 $attributeId  = !empty($item['attribute_id']) ? (int) $item['attribute_id'] : null;
                 $variantId    = !empty($item['variant_id']) ? (int) $item['variant_id'] : null;
@@ -159,34 +182,44 @@ class StoreSalesOrderRequest extends FormRequest
                     continue;
                 }
 
-                if (!$checkableProducts->has($productId)) {
+                $product = $checkable->get($productId);
+                if ($product === null || $pieceCodes !== [] || $qty <= 0) {
                     continue;
                 }
 
-                // Variant products are stocked per variant: Red / M is its own balance.
-                if ($isQtyTracked && $variantId !== null) {
-                    if ($qty > 0 && $variantStock->available($productId, $variantId) <= 0) {
-                        $v->errors()->add(
-                            "items.{$index}.variant_id",
-                            "{$checkableProducts->get($productId)} has no available stock in this variant.",
-                        );
-                    }
-                    continue;
+                $unitId = !empty($item['unit_id']) ? (int) $item['unit_id'] : null;
+                try {
+                    $base = (float) $units->toBase($product, $unitId, $qty)['qty'];
+                } catch (\Throwable) {
+                    continue; // an unconvertible unit is reported when the line is saved
                 }
 
-                if ($isQtyTracked && $attributeId !== null && $qty > 0
-                    && $colourStock->available($productId, $attributeId) <= 0) {
+                $variantKey = $isQtyTracked ? $variantId : null;
+                $key        = StoreStockService::key($product, $variantKey, $attributeId);
+                $field      = $variantKey !== null ? 'variant_id' : ($attributeId !== null && $isQtyTracked ? 'attribute_id' : 'product_id');
+
+                $needs[$key] ??= [0.0, $index, $field, $product, $variantKey, $attributeId];
+                $needs[$key][0] += $base;
+            }
+
+            $storeName = Store::whereKey($storeId)->value('store_name') ?? 'the selected store';
+
+            foreach ($needs as [$needed, $index, $field, $product, $variantId, $attributeId]) {
+                $available = $storeStock->available($product, $variantId, $attributeId, $storeId, $locationId);
+
+                if ($needed - $available > 0.000001) {
+                    $symbol = $product->baseUnit?->symbol ?? $product->baseUnit?->name ?? '';
                     $v->errors()->add(
-                        "items.{$index}.attribute_id",
-                        "{$checkableProducts->get($productId)} has no available stock in this colour.",
-                    );
-                    continue;
-                }
-
-                if ($pieceCodes === [] && $qty > 0 && (float) ($stockByProduct[$productId] ?? 0) <= 0) {
-                    $v->errors()->add(
-                        "items.{$index}.product_id",
-                        "{$checkableProducts->get($productId)} has no available stock.",
+                        "items.{$index}.{$field}",
+                        sprintf(
+                            '%s: only %s %s in %s, this order needs %s %s.',
+                            $product->name,
+                            rtrim(rtrim(number_format(max($available, 0), 4, '.', ''), '0'), '.') ?: '0',
+                            $symbol,
+                            $storeName,
+                            rtrim(rtrim(number_format($needed, 4, '.', ''), '0'), '.'),
+                            $symbol,
+                        ),
                     );
                 }
             }

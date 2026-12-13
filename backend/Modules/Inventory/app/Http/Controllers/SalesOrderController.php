@@ -94,15 +94,23 @@ class SalesOrderController extends Controller
     }
 
     /** GET /sales-orders/scan-piece/{pieceCode} — resolve a scanned piece QR */
-    public function scanPiece(string $pieceCode): JsonResponse
+    public function scanPiece(Request $request, string $pieceCode): JsonResponse
     {
-        return response()->json(['data' => $this->service->scanPiece($pieceCode)]);
+        return response()->json(['data' => $this->service->scanPiece(
+            $pieceCode,
+            $request->filled('store_id') ? $request->integer('store_id') : null,
+            $request->filled('location_id') ? $request->integer('location_id') : null,
+        )]);
     }
 
-    /** GET /sales-orders/available-pieces/{productId} — in-stock rolls for the roll picker */
-    public function availablePieces(int $productId): JsonResponse
+    /** GET /sales-orders/available-pieces/{productId}?store_id=&location_id= — in-stock rolls for the roll picker */
+    public function availablePieces(Request $request, int $productId): JsonResponse
     {
-        return response()->json(['data' => $this->service->availablePieces($productId)]);
+        return response()->json(['data' => $this->service->availablePieces(
+            $productId,
+            $request->filled('store_id') ? $request->integer('store_id') : null,
+            $request->filled('location_id') ? $request->integer('location_id') : null,
+        )]);
     }
 
     /**

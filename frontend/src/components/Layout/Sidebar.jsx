@@ -76,6 +76,7 @@ const NAV_ITEMS = [
       { label: 'Supplier Credit Notes', to: '/inventory/supplier-credit-notes', icon: CreditCard, permissionGuard: 'view_supplier_credit_notes' },
       { label: 'Costings',          to: '/inventory/costings',             icon: Receipt,       permissionGuard: 'view_costings' },
       { label: 'Stock Reconciliations', to: '/inventory/stock-reconciliations', icon: Scale,    permissionGuard: 'view_stock_reconciliations' },
+      { label: 'Transfer of Goods', to: '/inventory/stock-transfers',        icon: ArrowLeftRight, permissionGuard: 'view_stock_transfers' },
       { label: 'Proforma Invoices', to: '/inventory/proforma-invoices',    icon: FileClock,     permissionGuard: 'view_proforma_invoices' },
       { label: 'Sales Orders',      to: '/inventory/sales-orders',         icon: ShoppingCart,  permissionGuard: 'view_sales_orders' },
       { label: 'Delivery Orders',   to: '/inventory/delivery-orders',      icon: Truck,         permissionGuard: 'view_delivery_orders' },

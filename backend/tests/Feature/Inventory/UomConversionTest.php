@@ -22,6 +22,7 @@ use Modules\Inventory\Models\UnitConversion;
 use Modules\Inventory\Models\UnitType;
 use Modules\Inventory\Services\RollService;
 use Spatie\Permission\Models\Permission;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 /**
@@ -33,6 +34,7 @@ use Tests\TestCase;
 class UomConversionTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
 
     private User $user;
     private CustomerMaster $customer;
@@ -378,7 +380,7 @@ class UomConversionTest extends TestCase
         $piece = $seed['piece']->fresh();
 
         $soResponse = $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', ['store_id' => $storeId, 'location_id' => $locId] + [
                 'order_date'      => '2026-07-09',
                 'customer_id'     => $this->customer->id,
                 'sales_person_id' => $this->user->id,
@@ -438,7 +440,7 @@ class UomConversionTest extends TestCase
 
         // Sell 2 Kg of a gram-stocked product.
         $soResponse = $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', ['store_id' => $storeId, 'location_id' => $locId] + [
                 'order_date'      => '2026-07-09',
                 'customer_id'     => $this->customer->id,
                 'sales_person_id' => $this->user->id,

@@ -46,6 +46,7 @@ class DeliveryOrderService
         private readonly RollService $rolls,
         private readonly ColourStockService $colourStock,
         private readonly VariantStockService $variantStock,
+        private readonly StoreStockService $storeStock,
     ) {
     }
 
@@ -129,12 +130,17 @@ class DeliveryOrderService
      *
      * @return array<string, mixed>
      */
-    public function fromSalesOrder(int $soId): array
+    public function fromSalesOrder(int $soId, ?int $storeId = null, ?int $locationId = null): array
     {
         $so = SalesOrder::with([
             'items.product.baseUnit', 'items.unit', 'items.attribute', 'items.variant',
-            'customer', 'salesPerson', 'orderTakenBy',
+            'customer', 'salesPerson', 'orderTakenBy', 'store:id,store_name', 'location:id,location_name',
         ])->findOrFail($soId);
+
+        // The ship-from store whose stock the typed-quantity lines are shown against:
+        // the one the form has chosen, else the order's own.
+        $storeId    ??= $so->store_id;
+        $locationId ??= $so->location_id;
 
         if ($so->status !== SalesOrderStatus::Confirmed) {
             abort(422, 'Delivery orders can only be created from confirmed sales orders.');
@@ -157,7 +163,7 @@ class DeliveryOrderService
             ->groupBy('so_item_id')
             ->pluck('qty', 'so_item_id');
 
-        $items = $so->items->map(function (SalesOrderItem $item) use ($so, $takenPieceKeys, $claimedByDrafts): array {
+        $items = $so->items->map(function (SalesOrderItem $item) use ($so, $takenPieceKeys, $claimedByDrafts, $storeId, $locationId): array {
             $remaining = max(0.0, (float) $item->quantity - (float) $item->quantity_delivered);
 
             // The line is sold in one UOM (Yard) but the rolls are weighed in the product's
@@ -218,6 +224,12 @@ class DeliveryOrderService
                     : max(0.0, round($remaining - (float) ($claimedByDrafts[$item->id] ?? 0), 4)),
                 'unit_price'         => (float) $item->unit_price,
                 'available_pieces'   => $availablePieces,
+                // Typed-quantity lines: what the ship-from store holds, in the LINE's UOM
+                // (null = no store chosen yet, or the product may go below zero).
+                'store_stock'        => ! $item->is_scanned && $storeId !== null && $item->product !== null && ! $item->product->allow_minus
+                    ? round($this->storeStock->available($item->product, $item->variant_id, $item->attribute_id, $storeId, $locationId)
+                        / max((float) $item->conversion_factor, self::EPSILON), 4)
+                    : null,
                 'fully_delivered'    => $item->is_scanned
                     ? $availablePieces === [] && $remaining <= self::EPSILON
                     : $remaining <= self::EPSILON,
@@ -236,6 +248,10 @@ class DeliveryOrderService
                 'sales_person'     => $so->salesPerson?->name,
                 'order_taken_by'   => $so->orderTakenBy?->name,
                 'delivery_address' => $so->delivery_address,
+                'store_id'         => $so->store_id,
+                'location_id'      => $so->location_id,
+                'store'            => $so->store?->store_name,
+                'location'         => $so->location?->location_name,
                 'customer'         => $so->customer ? [
                     'id'            => $so->customer->id,
                     'name'          => $so->customer->customer_name,
@@ -456,6 +472,57 @@ class DeliveryOrderService
 
         if ($hasManualLine && (!$do->store_id || !$do->location_id)) {
             abort(422, 'Select the store and location that manual (non-roll) lines ship from.');
+        }
+
+        if ($hasManualLine) {
+            $this->assertManualLinesCovered($do);
+        }
+    }
+
+    /**
+     * Typed-quantity lines must be covered by the ship-from store's stock — checked
+     * on save so the user hears it now, and again (under locks) at confirm.
+     */
+    private function assertManualLinesCovered(DeliveryOrder $do): void
+    {
+        $lines = DeliveryOrderItem::with('product.baseUnit')
+            ->where('do_id', $do->id)
+            ->where('is_scanned', false)
+            ->get();
+
+        $needs = []; // key => [needed base qty, product, variant, colour]
+        foreach ($lines as $line) {
+            $product = $line->product;
+            if ($product === null || $product->allow_minus) {
+                continue;
+            }
+            $base = (float) $this->units->toBase($product, $line->unit_id, (float) $line->quantity)['qty'];
+            $key  = StoreStockService::key($product, $line->variant_id, $line->attribute_id);
+            $needs[$key] ??= [0.0, $product, $line->variant_id, $line->attribute_id];
+            $needs[$key][0] += $base;
+        }
+
+        foreach ($needs as [$needed, $product, $variantId, $attributeId]) {
+            $available = $this->storeStock->available($product, $variantId, $attributeId, (int) $do->store_id, (int) $do->location_id);
+
+            if ($needed - $available > self::EPSILON) {
+                $symbol = $product->baseUnit?->symbol ?? $product->baseUnit?->name ?? '';
+                $label  = match (true) {
+                    $variantId !== null   => ' (' . (ProductVariant::whereKey($variantId)->value('variant_label') ?: "variant #{$variantId}") . ')',
+                    $attributeId !== null => ' (' . (Attribute::whereKey($attributeId)->value('attribute_name') ?: "colour #{$attributeId}") . ')',
+                    default               => '',
+                };
+
+                abort(422, sprintf(
+                    'Insufficient stock for %s%s in the ship-from store: available %s %s, required %s %s.',
+                    $product->name,
+                    $label,
+                    number_format(max($available, 0), 4),
+                    $symbol,
+                    number_format($needed, 4),
+                    $symbol,
+                ));
+            }
         }
     }
 

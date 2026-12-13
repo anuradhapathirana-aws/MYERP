@@ -104,6 +104,7 @@ class AvailableStockReportTest extends TestCase
         float $qtyOut = 0.0,
         ?int $locationId = null,
         string $referenceType = StockReferenceType::CODE_GRN,
+        ?int $storeId = null,
     ): void {
         static $seq = 0;
         $seq++;
@@ -115,6 +116,7 @@ class AvailableStockReportTest extends TestCase
             'product_id'       => $product->id,
             'attribute_id'     => $colour?->id,
             'location_id'      => $locationId ?? $this->locationId,
+            'store_id'         => $storeId,
             'qty_in'           => $qtyIn,
             'qty_out'          => $qtyOut,
             'unit_id'          => $product->base_unit_type_id,
@@ -335,6 +337,43 @@ class AvailableStockReportTest extends TestCase
 
         $byCategory = $this->fetchRows(['category_id' => $productA->category_id]);
         $this->assertCount(3, $byCategory, 'Both factory products share the default test category.');
+    }
+
+    public function test_store_filter_shows_only_that_stores_balance(): void
+    {
+        $product = Product::factory()->create(['name' => 'Gamma Fabric']);
+        $red     = $this->makeColour('Red');
+        $main    = $this->makeStore('Main Warehouse');
+        $branch  = $this->makeStore('Branch Store');
+
+        $this->move($product, $red, 50, 0, null, StockReferenceType::CODE_GRN, $main);
+        $this->move($product, $red, 0, 20, null, StockReferenceType::CODE_GRN, $main);
+        $this->move($product, $red, 15, 0, null, StockReferenceType::CODE_GRN, $branch);
+
+        $all = $this->fetchRows();
+        $this->assertEqualsWithDelta(45.0, $all[0]['available_qty'], 0.0001, 'No store filter = every store.');
+
+        $atMain = $this->fetchRows(['store_id' => $main]);
+        $this->assertCount(1, $atMain);
+        $this->assertEqualsWithDelta(30.0, $atMain[0]['available_qty'], 0.0001);
+
+        $response = $this->actingAs($this->user)->getJson(self::URL . '?store_id=' . $branch);
+        $response->assertOk()->assertJsonPath('header.store_name', 'Branch Store');
+        $this->assertEqualsWithDelta(15.0, $response->json('rows.0.available_qty'), 0.0001);
+
+        $this->actingAs($this->user)->getJson(self::URL . '?store_id=999999')->assertStatus(422);
+    }
+
+    private function makeStore(string $name): int
+    {
+        return (int) DB::table('inv_stores')->insertGetId([
+            'store_type_id' => 1,
+            'store_code'  => strtoupper(substr(md5($name), 0, 8)),
+            'store_name'  => $name,
+            'location_id' => $this->locationId,
+            'created_at'  => now(),
+            'updated_at'  => now(),
+        ]);
     }
 
     public function test_it_requires_the_view_reports_permission(): void

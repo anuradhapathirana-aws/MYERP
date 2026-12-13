@@ -10,6 +10,7 @@ use Modules\Inventory\Models\Product;
 use Modules\Inventory\Models\ProductVariant;
 use Modules\Inventory\Models\SalesOrder;
 use Tests\Feature\Inventory\Concerns\VariantFixtures;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 /**
@@ -19,6 +20,7 @@ use Tests\TestCase;
 class VariantSalesTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
     use VariantFixtures;
 
     private Product $product;
@@ -55,7 +57,7 @@ class VariantSalesTest extends TestCase
 
     private function postSo(array $lines): \Illuminate\Testing\TestResponse
     {
-        return $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        return $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->sellFrom() + [
             'order_date'      => '2026-10-18',
             'customer_id'     => $this->customer->id,
             'sales_person_id' => $this->user->id,
@@ -93,7 +95,7 @@ class VariantSalesTest extends TestCase
     {
         [$product, [$blueS]] = $this->variantProduct([[$this->attrValue('Colour', 'Blue')]]);
 
-        $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->sellFrom() + [
             'order_date'      => '2026-10-18',
             'customer_id'     => $this->customer->id,
             'sales_person_id' => $this->user->id,
@@ -111,16 +113,38 @@ class VariantSalesTest extends TestCase
 
     // ── Delivery order ───────────────────────────────────────────────────────
 
-    public function test_do_blocks_variant_shortfall_even_when_the_colour_has_enough(): void
+    public function test_so_blocks_variant_shortfall_even_when_the_colour_has_enough(): void
     {
-        // Red holds 12 in total, but Red / M only 2.
-        $soId = $this->postSo([$this->soLine($this->redM, 5)])->assertCreated()->json('data.id');
-
-        $this->deliver((int) $soId, 5)
+        // Red holds 12 in total, but Red / M only 2 — the order cannot promise 5.
+        $this->postSo([$this->soLine($this->redM, 5)])
             ->assertStatus(422)
-            ->assertJsonFragment(['message' => 'Insufficient stock for ' . $this->product->name . ' (Red / M): available 2.0000 tu, required 5.0000 tu.']);
+            ->assertJsonValidationErrors('items.0.variant_id');
 
         $this->assertSame(2.0, $this->variantBalance($this->redM));
+    }
+
+    public function test_do_blocks_variant_shortfall_even_when_the_colour_has_enough(): void
+    {
+        // Ordered while 2 Red / M were there; they leave before the DO ships.
+        $soId = $this->postSo([$this->soLine($this->redM, 2)])->assertCreated()->json('data.id');
+        DB::table('inv_stock_transactions')->insert([
+            'transaction_date' => now(), 'reference_type' => 'stock_adjustment', 'reference_id' => 1,
+            'product_id' => $this->product->id, 'variant_id' => $this->redM->id, 'attribute_id' => $this->redM->attribute_id,
+            'store_id' => $this->storeId, 'location_id' => $this->locationId,
+            'qty_in' => 0, 'qty_out' => 2, 'unit_price' => 0, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        // Red / L still holds 10, but Red / M has none.
+        $soItemId = DB::table('inv_sales_order_items')->where('so_id', $soId)->value('id');
+        $this->actingAs($this->user)->postJson('/api/v1/delivery-orders', [
+            'so_id'         => $soId,
+            'delivery_date' => '2026-10-18',
+            'store_id'      => $this->storeId,
+            'location_id'   => $this->locationId,
+            'items'         => [['so_item_id' => $soItemId, 'quantity' => 2]],
+        ])
+            ->assertStatus(422)
+            ->assertJsonPath('message', fn (string $m) => str_starts_with($m, 'Insufficient stock for ' . $this->product->name . ' (Red / M) in the ship-from store: available 0.0000'));
     }
 
     public function test_do_ships_the_variant_and_decrements_its_balance(): void

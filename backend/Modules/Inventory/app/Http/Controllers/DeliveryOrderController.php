@@ -84,9 +84,16 @@ class DeliveryOrderController extends Controller
         return response()->json(['data' => $this->service->nextDoNo()]);
     }
 
-    /** GET /delivery-orders/from-so/{soId} — recall a confirmed SO's undelivered remainder */
-    public function fromSalesOrder(int $soId): JsonResponse
+    /**
+     * GET /delivery-orders/from-so/{soId}?store_id=&location_id= — recall a confirmed SO's
+     * undelivered remainder, with each typed-quantity line's stock in the ship-from store.
+     */
+    public function fromSalesOrder(Request $request, int $soId): JsonResponse
     {
-        return response()->json(['data' => $this->service->fromSalesOrder($soId)]);
+        return response()->json(['data' => $this->service->fromSalesOrder(
+            $soId,
+            $request->filled('store_id') ? $request->integer('store_id') : null,
+            $request->filled('location_id') ? $request->integer('location_id') : null,
+        )]);
     }
 }

@@ -64,6 +64,7 @@ use Modules\Inventory\Http\Controllers\InvoicePdfController;
 use Modules\Inventory\Http\Controllers\ProformaInvoiceController;
 use Modules\Inventory\Http\Controllers\ProformaInvoicePdfController;
 use Modules\Inventory\Http\Controllers\StockReconciliationController;
+use Modules\Inventory\Http\Controllers\StockTransferController;
 
 Route::middleware(['auth:sanctum', 'module:inventory'])->prefix('v1')->group(function (): void {
     // Named routes before apiResource so static segments are not swallowed by {unit_category}
@@ -293,6 +294,22 @@ Route::middleware(['auth:sanctum', 'module:inventory'])->prefix('v1')->group(fun
     Route::post('stock-reconciliations/{stock_reconciliation}/approve', [StockReconciliationController::class, 'approve']);
     Route::post('stock-reconciliations/{stock_reconciliation}/reject', [StockReconciliationController::class, 'reject']);
     Route::apiResource('stock-reconciliations', StockReconciliationController::class);
+
+    // ── Transfer of Goods (TOG) ───────────────────────────────────────────────
+    Route::get('stock-transfers/next-transfer-no', [StockTransferController::class, 'nextTransferNo'])
+        ->name('inventory.stock-transfers.next-transfer-no');
+    Route::get('stock-transfers/available-rolls', [StockTransferController::class, 'availableRolls'])
+        ->name('inventory.stock-transfers.available-rolls');
+    Route::post('stock-transfers/{stock_transfer}/dispatch', [StockTransferController::class, 'dispatchTransfer'])
+        ->name('inventory.stock-transfers.dispatch');
+    Route::post('stock-transfers/{stock_transfer}/receive', [StockTransferController::class, 'receive'])
+        ->name('inventory.stock-transfers.receive');
+    Route::post('stock-transfers/{stock_transfer}/dispatch-and-receive', [StockTransferController::class, 'dispatchAndReceive'])
+        ->name('inventory.stock-transfers.dispatch-and-receive');
+    Route::post('stock-transfers/{stock_transfer}/cancel', [StockTransferController::class, 'cancel'])
+        ->name('inventory.stock-transfers.cancel');
+    Route::apiResource('stock-transfers', StockTransferController::class)
+        ->names('inventory.stock-transfers');
 
     Route::get('goods-received-notes/{goods_received_note}/piece-labels/pdf', [GrnPieceLabelPdfController::class, 'download'])
         ->name('inventory.grns.piece-labels.pdf');

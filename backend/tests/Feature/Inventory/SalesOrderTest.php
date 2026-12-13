@@ -19,11 +19,13 @@ use Modules\Inventory\Models\ProductLocationStore;
 use Modules\Inventory\Models\SalesOrder;
 use Modules\Inventory\Models\SalesOrderPiece;
 use Spatie\Permission\Models\Permission;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 class SalesOrderTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
 
     private User $user;
     private CustomerMaster $customer;
@@ -55,8 +57,8 @@ class SalesOrderTest extends TestCase
     {
         ProductLocationStore::create([
             'product_id'    => $product->id,
-            'location_id'   => null,
-            'store_id'      => null,
+            'location_id'   => $this->sellFrom()['location_id'],
+            'store_id'      => $this->sellFrom()['store_id'],
             'current_stock' => $stock,
         ]);
     }
@@ -67,7 +69,7 @@ class SalesOrderTest extends TestCase
         $product = Product::factory()->create();
         $this->seedStock($product);
 
-        return array_merge([
+        return array_merge($this->sellFrom() + [
             'order_date'      => '2026-07-08',
             'customer_id'     => $this->customer->id,
             'customer_type'   => 'Retail',
@@ -133,6 +135,8 @@ class SalesOrderTest extends TestCase
                 'weight'      => $weight,
                 'piece_code'  => sprintf('%s-I001-P%03d', $grn->grn_no, $i + 1),
                 'status'      => $pieceStatus,
+                'store_id'    => $this->sellFrom()['store_id'],
+                'location_id' => $this->sellFrom()['location_id'],
             ]);
         }
 

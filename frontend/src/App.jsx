@@ -52,6 +52,8 @@ const CostingsPage              = lazy(() => import('./pages/inventory/CostingsP
 const CostingFormPage           = lazy(() => import('./pages/inventory/CostingFormPage'))
 const StockReconciliationsPage    = lazy(() => import('./pages/inventory/StockReconciliationsPage'))
 const StockReconciliationFormPage = lazy(() => import('./pages/inventory/StockReconciliationFormPage'))
+const StockTransfersPage          = lazy(() => import('./pages/inventory/StockTransfersPage'))
+const StockTransferFormPage       = lazy(() => import('./pages/inventory/StockTransferFormPage'))
 const SupplierPaymentsPage      = lazy(() => import('./pages/inventory/SupplierPaymentsPage'))
 const SupplierPaymentFormPage   = lazy(() => import('./pages/inventory/SupplierPaymentFormPage'))
 const SupplierCreditNotesPage   = lazy(() => import('./pages/inventory/SupplierCreditNotesPage'))
@@ -227,6 +229,10 @@ export default function App() {
         <Route path="/inventory/stock-reconciliations/create"   element={<Lazy component={StockReconciliationFormPage} />} />
         <Route path="/inventory/stock-reconciliations/:id"      element={<Lazy component={StockReconciliationFormPage} />} />
         <Route path="/inventory/stock-reconciliations/:id/edit" element={<Lazy component={StockReconciliationFormPage} />} />
+        <Route path="/inventory/stock-transfers"                element={<Lazy component={StockTransfersPage} />} />
+        <Route path="/inventory/stock-transfers/create"         element={<Lazy component={StockTransferFormPage} />} />
+        <Route path="/inventory/stock-transfers/:id"            element={<Lazy component={StockTransferFormPage} />} />
+        <Route path="/inventory/stock-transfers/:id/edit"       element={<Lazy component={StockTransferFormPage} />} />
         <Route path="/inventory/supplier-payments"             element={<Lazy component={SupplierPaymentsPage} />} />
         <Route path="/inventory/supplier-payments/create"      element={<Lazy component={SupplierPaymentFormPage} />} />
         <Route path="/inventory/supplier-payments/:id/edit"    element={<Lazy component={SupplierPaymentFormPage} />} />

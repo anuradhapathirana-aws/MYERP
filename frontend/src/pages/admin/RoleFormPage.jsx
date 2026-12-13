@@ -9,10 +9,10 @@ import { showError, showSuccess } from '../../utils/alerts'
 
 // Column order used across every group; a group only renders the columns
 // its resources actually use.
-const ACTION_ORDER = ['view', 'create', 'edit', 'delete', 'approve', 'confirm', 'manage']
+const ACTION_ORDER = ['view', 'create', 'edit', 'delete', 'approve', 'confirm', 'dispatch', 'receive', 'manage']
 const ACTION_LABELS = {
   view: 'View', create: 'Create', edit: 'Edit', delete: 'Delete',
-  approve: 'Approve', confirm: 'Confirm', manage: 'Manage',
+  approve: 'Approve', confirm: 'Confirm', dispatch: 'Dispatch', receive: 'Receive', manage: 'Manage',
 }
 
 // ── Indeterminate checkbox ────────────────────────────────────────────────────

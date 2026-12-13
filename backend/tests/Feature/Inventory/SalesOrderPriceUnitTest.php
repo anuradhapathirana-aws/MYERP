@@ -18,6 +18,7 @@ use Modules\Inventory\Models\UnitCategory;
 use Modules\Inventory\Models\UnitConversion;
 use Modules\Inventory\Models\UnitType;
 use Spatie\Permission\Models\Permission;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 /**
@@ -30,6 +31,7 @@ use Tests\TestCase;
 class SalesOrderPriceUnitTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
 
     /** 1 m = 1.09361 yd (and back), the rate a user would enter in Unit Conversions. */
     private const YARDS_PER_METRE = 1.09361;
@@ -112,6 +114,8 @@ class SalesOrderPriceUnitTest extends TestCase
             'weight'      => $metres,
             'piece_code'  => sprintf('%s-I001-P001', $grn->grn_no),
             'status'      => GrnItemPiece::STATUS_IN_STOCK,
+            'store_id'    => $this->sellFrom()['store_id'],
+            'location_id' => $this->sellFrom()['location_id'],
         ]);
 
         return ['product' => $product, 'roll' => $roll];
@@ -120,7 +124,7 @@ class SalesOrderPriceUnitTest extends TestCase
     /** @param array<string, mixed> $lineOverrides */
     private function postSo(Product $product, GrnItemPiece $roll, array $lineOverrides = [], string $status = 'confirmed')
     {
-        return $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        return $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->sellFrom() + [
             'order_date'      => '2026-07-16',
             'customer_id'     => $this->customer->id,
             'sales_person_id' => $this->user->id,

@@ -25,6 +25,9 @@ final class SalesOrderData
         public readonly ?string $remarks,
         public readonly array   $items,
         public readonly ?string $status = null,
+        // The store / location the order sells from (null on legacy orders).
+        public readonly ?int    $storeId = null,
+        public readonly ?int    $locationId = null,
     ) {}
 
     public static function fromRequest(
@@ -47,6 +50,8 @@ final class SalesOrderData
             remarks:         $request->validated('remarks'),
             items:           (array) ($request->validated('items') ?? []),
             status:          $request->validated('status'),
+            storeId:         $request->validated('store_id') !== null ? (int) $request->validated('store_id') : null,
+            locationId:      $request->validated('location_id') !== null ? (int) $request->validated('location_id') : null,
         );
     }
 }

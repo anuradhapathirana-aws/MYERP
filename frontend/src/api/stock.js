@@ -1,9 +1,13 @@
 import api from './axios'
 
-/** Total current stock for a product, summed across all locations/stores (or one store if given). */
-export const getProductStock = (productId, storeId = null) =>
+/** Total current stock for a product, summed across all locations/stores (or one store / location if given). */
+export const getProductStock = (productId, storeId = null, locationId = null) =>
   api.get('/api/v1/stock/product', {
-    params: { product_id: productId, ...(storeId ? { store_id: storeId } : {}) },
+    params: {
+      product_id: productId,
+      ...(storeId ? { store_id: storeId } : {}),
+      ...(locationId ? { location_id: locationId } : {}),
+    },
   }).then((r) => r.data.data)
 
 /**

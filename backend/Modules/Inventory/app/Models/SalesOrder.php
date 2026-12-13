@@ -35,6 +35,8 @@ class SalesOrder extends Model
         'transaction_date',
         'order_source',
         'delivery_address',
+        'location_id',
+        'store_id',
         'status',
         'subtotal',
         'transport_charge',
@@ -53,6 +55,8 @@ class SalesOrder extends Model
         'customer_id'      => 'integer',
         'sales_person_id'  => 'integer',
         'order_taken_by'   => 'integer',
+        'location_id'      => 'integer',
+        'store_id'         => 'integer',
         'created_by'       => 'integer',
         'status'           => SalesOrderStatus::class,
     ];
@@ -95,6 +99,16 @@ class SalesOrder extends Model
     public function orderTakenBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'order_taken_by');
+    }
+
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class, 'store_id');
+    }
+
+    public function location(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'location_id');
     }
 
     public function createdBy(): BelongsTo

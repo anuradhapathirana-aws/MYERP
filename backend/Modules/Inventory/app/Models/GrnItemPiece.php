@@ -13,6 +13,8 @@ class GrnItemPiece extends Model
     public const STATUS_IN_STOCK  = 'in_stock';
     public const STATUS_ALLOCATED = 'allocated'; // reserved by a sales order
     public const STATUS_DELIVERED = 'delivered'; // shipped out via a delivery order
+    public const STATUS_IN_TRANSIT = 'in_transit'; // dispatched on a Transfer of Goods, not yet received
+    public const STATUS_LOST       = 'lost';       // dispatched on a Transfer of Goods, never arrived
 
     protected $table = 'inv_grn_item_pieces';
 

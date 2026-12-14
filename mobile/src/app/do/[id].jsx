@@ -31,6 +31,7 @@ export default function DeliveryOrderDetail() {
         <KV k="Sales Order" v={doDoc.sales_order?.so_no} />
         <KV k="Customer" v={doDoc.customer?.name} />
         <KV k="Delivery Date" v={doDoc.delivery_date} />
+        <KV k="Ship From" v={[doDoc.store?.name, doDoc.location?.name].filter(Boolean).join(' · ')} />
         <KV k="Mode" v={doDoc.delivery_mode} />
         <KV k="Vehicle" v={doDoc.delivery_vehicle ?? doDoc.vehicle?.registration_number} />
         <KV k="Responsible" v={doDoc.responsible_person} />

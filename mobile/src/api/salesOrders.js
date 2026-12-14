@@ -14,6 +14,14 @@ export const createSalesOrder = (data) =>
 export const updateSalesOrder = (id, data) =>
   api.put(`/api/v1/sales-orders/${id}`, data).then((r) => r.data)
 
-/** Resolve a scanned piece QR — { piece, product, grn_unit_price, selling_price, available, unavailable_reason }. */
-export const scanSalesPiece = (pieceCode) =>
-  api.get(`/api/v1/sales-orders/scan-piece/${encodeURIComponent(pieceCode)}`).then((r) => r.data.data)
+/**
+ * Resolve a scanned piece QR — { piece, product, grn_unit_price, selling_price, available, unavailable_reason }.
+ * { storeId, locationId }: the order's store — a roll held elsewhere comes back unavailable.
+ */
+export const scanSalesPiece = (pieceCode, { storeId = null, locationId = null } = {}) =>
+  api.get(`/api/v1/sales-orders/scan-piece/${encodeURIComponent(pieceCode)}`, {
+    params: {
+      ...(storeId ? { store_id: storeId } : {}),
+      ...(locationId ? { location_id: locationId } : {}),
+    },
+  }).then((r) => r.data.data)

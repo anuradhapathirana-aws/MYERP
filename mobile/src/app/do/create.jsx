@@ -1,10 +1,9 @@
 import { useRouter } from 'expo-router'
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { apiErrorMessage } from '../../api/client'
-import {
-  createDeliveryOrder, getAllLocations, getAllStores, getDoSourceSalesOrder,
-} from '../../api/deliveryOrders'
+import { createDeliveryOrder, getDoSourceSalesOrder } from '../../api/deliveryOrders'
+import { getAllLocations, getAllStores, storesForLocation } from '../../api/stores'
 import { getSalesOrders } from '../../api/salesOrders'
 import Scanner from '../../components/Scanner'
 import {
@@ -35,10 +34,20 @@ export default function CreateDeliveryOrder() {
   const [responsiblePerson, setResponsiblePerson] = useState('')
   const [remarks, setRemarks] = useState('')
 
+  /* ── Ship-From: copied from the SO's store, can be changed ── */
   const [stores, setStores] = useState([])
   const [locations, setLocations] = useState([])
-  const [store, setStore] = useState(null)
-  const [location, setLocation] = useState(null)
+  const [storeId, setStoreId] = useState('')
+  const [locationId, setLocationId] = useState('')
+
+  useEffect(() => {
+    getAllStores().then((d) => setStores(d ?? [])).catch(() => {})
+    getAllLocations().then((d) => setLocations(d ?? [])).catch(() => {})
+  }, [])
+
+  const locationStores = useMemo(() => storesForLocation(stores, locationId), [stores, locationId])
+  const storeName    = stores.find((x) => String(x.id) === String(storeId))?.store_name ?? ''
+  const locationName = locations.find((l) => String(l.id) === String(locationId))?.location_name ?? ''
 
   const [scannerOpen, setScannerOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -63,13 +72,28 @@ export default function CreateDeliveryOrder() {
       setSource(data)
       setDeliveryAddress(data.sales_order.delivery_address ?? '')
       setLines(data.items.map((item) => ({ ...item, selected: {}, qty: '' })))
-      // Store + location only matter when a manual (non-roll) line ships — load them up front if any exist.
-      if (data.items.some((i) => !i.is_scanned)) {
-        getAllStores().then(setStores).catch(() => {})
-        getAllLocations().then(setLocations).catch(() => {})
-      }
+      // Ship from the store the order was sold from (the office can still change it).
+      setStoreId(data.sales_order.store_id != null ? String(data.sales_order.store_id) : '')
+      setLocationId(data.sales_order.location_id != null ? String(data.sales_order.location_id) : '')
     } catch (e) {
       Alert.alert('Cannot load SO', apiErrorMessage(e, 'Could not load the sales order.'))
+    }
+  }
+
+  /** A different ship-from store: re-read each quantity line's stock there, keeping what was entered. */
+  const changeShipFrom = async (nextLocationId, nextStoreId) => {
+    setLocationId(nextLocationId)
+    setStoreId(nextStoreId)
+    if (!source || !nextStoreId || !nextLocationId) {
+      setLines((prev) => prev.map((l) => ({ ...l, store_stock: null })))
+      return
+    }
+    try {
+      const data = await getDoSourceSalesOrder(source.sales_order.id, { storeId: nextStoreId, locationId: nextLocationId })
+      const stockById = Object.fromEntries(data.items.map((i) => [i.so_item_id, i.store_stock]))
+      setLines((prev) => prev.map((l) => ({ ...l, store_stock: stockById[l.so_item_id] ?? null })))
+    } catch {
+      setLines((prev) => prev.map((l) => ({ ...l, store_stock: null }))) // the server still checks on save
     }
   }
 
@@ -127,12 +151,15 @@ export default function CreateDeliveryOrder() {
           if (qty > l.remaining + 0.001) {
             return Alert.alert('Too much', `${l.product?.name}: only ${fmtQty(l.remaining)} ${l.unit?.symbol ?? ''} remaining to deliver.`)
           }
+          if (l.store_stock != null && qty > Number(l.store_stock) + 0.000001) {
+            return Alert.alert('Not enough stock', `${l.product?.name}: only ${fmtQty(Math.max(Number(l.store_stock), 0))} ${l.unit?.symbol ?? ''} in ${storeName || 'the ship-from store'}.`)
+          }
           items.push({ so_item_id: l.so_item_id, quantity: qty })
         }
       }
     }
     if (items.length === 0) return Alert.alert('Missing', 'Select at least one roll or enter a quantity.')
-    if (manualActive && (!store || !location)) {
+    if (manualActive && (!storeId || !locationId)) {
       return Alert.alert('Missing', 'Quantity lines need a store and location to ship from.')
     }
 
@@ -142,8 +169,8 @@ export default function CreateDeliveryOrder() {
         so_id:              source.sales_order.id,
         document_date:      today(),
         delivery_date:      deliveryDate,
-        store_id:           store?.id ?? null,
-        location_id:        location?.id ?? null,
+        store_id:           storeId ? parseInt(storeId, 10) : null,
+        location_id:        locationId ? parseInt(locationId, 10) : null,
         delivery_mode:      deliveryMode.trim() || null,
         delivery_vehicle:   deliveryVehicle.trim() || null,
         responsible_person: responsiblePerson.trim() || null,
@@ -213,27 +240,37 @@ export default function CreateDeliveryOrder() {
             <Field label="Remarks">
               <Input value={remarks} onChangeText={setRemarks} placeholder="Optional note" />
             </Field>
-            {manualLines.length > 0 ? (
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <PickerField
-                    label="Store"
-                    required={manualActive}
-                    value={store?.store_name ?? store?.name ?? ''}
-                    items={stores.map((st) => ({ id: st.id, label: st.store_name ?? st.name, raw: st }))}
-                    onSelect={(i) => setStore(i.raw)}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <PickerField
-                    label="Location"
-                    required={manualActive}
-                    value={location?.location_name ?? location?.name ?? ''}
-                    items={locations.map((lc) => ({ id: lc.id, label: lc.location_name ?? lc.name, raw: lc }))}
-                    onSelect={(i) => setLocation(i.raw)}
-                  />
-                </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <PickerField
+                  label="Ship-From Location"
+                  required={manualActive}
+                  value={locationName}
+                  items={locations.map((lc) => ({ id: lc.id, label: lc.location_name, sub: lc.location_code ?? '' }))}
+                  onSelect={(i) => {
+                    if (String(i.id) === String(locationId)) return
+                    // Keep the store only if it also serves the new location.
+                    const keep = storesForLocation(stores, String(i.id)).some((x) => String(x.id) === String(storeId))
+                    changeShipFrom(String(i.id), keep ? storeId : '')
+                  }}
+                />
               </View>
+              <View style={{ flex: 1 }}>
+                <PickerField
+                  label="Ship-From Store"
+                  required={manualActive}
+                  value={storeName}
+                  placeholder={locationId ? 'Select…' : 'Pick location first'}
+                  disabled={!locationId}
+                  items={locationStores.map((st) => ({ id: st.id, label: st.store_name, sub: st.store_code ?? '' }))}
+                  onSelect={(i) => {
+                    if (String(i.id) !== String(storeId)) changeShipFrom(locationId, String(i.id))
+                  }}
+                />
+              </View>
+            </View>
+            {source.sales_order.store && String(source.sales_order.store_id) !== String(storeId) ? (
+              <Text style={s.shipNote}>Sold from {source.sales_order.store} — shipping from a different store.</Text>
             ) : null}
           </Card>
 
@@ -288,17 +325,29 @@ export default function CreateDeliveryOrder() {
                     </View>
                   )
                 ) : (
-                  <View style={s.qtyRow}>
-                    <Text style={{ fontSize: 12, color: C.sub }}>Quantity to deliver</Text>
-                    <Input
-                      value={l.qty}
-                      onChangeText={(v) => setLines((prev) => prev.map((x) => (x.so_item_id === l.so_item_id ? { ...x, qty: v } : x)))}
-                      keyboardType="decimal-pad"
-                      placeholder="0"
-                      style={s.qtyInput}
-                      editable={l.remaining > 0}
-                    />
-                    <Text style={{ fontSize: 12, color: C.sub }}>{l.unit?.symbol ?? ''}</Text>
+                  <View>
+                    <View style={s.qtyRow}>
+                      <Text style={{ fontSize: 12, color: C.sub }}>Quantity to deliver</Text>
+                      <Input
+                        value={l.qty}
+                        onChangeText={(v) => setLines((prev) => prev.map((x) => (x.so_item_id === l.so_item_id ? { ...x, qty: v } : x)))}
+                        keyboardType="decimal-pad"
+                        placeholder="0"
+                        style={s.qtyInput}
+                        editable={l.remaining > 0}
+                      />
+                      <Text style={{ fontSize: 12, color: C.sub }}>{l.unit?.symbol ?? ''}</Text>
+                    </View>
+                    {l.store_stock != null ? (() => {
+                      const stock = Number(l.store_stock)
+                      const short = (parseFloat(l.qty) || 0) > stock + 0.000001
+                      const none  = stock <= 0
+                      return (
+                        <Text style={[s.stockText, { color: short || none ? C.danger : C.green }]}>
+                          In store: {fmtQty(Math.max(stock, 0))} {l.unit?.symbol ?? ''}{short ? ' — not enough stock' : ''}
+                        </Text>
+                      )
+                    })() : null}
                   </View>
                 )}
               </View>
@@ -363,5 +412,7 @@ const s = StyleSheet.create({
   pieceCheck: { fontSize: 16, color: C.faint },
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
   qtyInput: { width: 100, paddingVertical: 5, textAlign: 'right' },
+  stockText: { fontSize: 11, fontWeight: '600', marginTop: 3 },
+  shipNote: { fontSize: 11, color: C.amber, marginTop: -2, marginBottom: 4 },
   footNote: { fontSize: 11, color: C.faint, textAlign: 'center', marginBottom: 16 },
 })

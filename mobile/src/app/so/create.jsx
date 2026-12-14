@@ -1,12 +1,14 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { apiErrorMessage } from '../../api/client'
 import { getAllCustomers } from '../../api/customers'
 import { createSalesOrder, getSalesOrder, scanSalesPiece, updateSalesOrder } from '../../api/salesOrders'
+import { getAllLocations, getAllStores, storesForLocation } from '../../api/stores'
 import Scanner from '../../components/Scanner'
 import { Btn, Card, Empty, Field, Input, Loading, PickerField, Screen } from '../../components/ui'
 import { CURRENCY, fmtMoney, fmtQty, fmtRs, isValidDate, today } from '../../lib/format'
+import { getLastStore, setLastStore } from '../../lib/lastStore'
 import { C } from '../../lib/theme'
 import { useSession } from '../../store/session'
 
@@ -23,6 +25,10 @@ export default function CreateSalesOrder() {
   const [customer, setCustomer] = useState(null)
   const [orderDate, setOrderDate] = useState(today())
   const [remarks, setRemarks] = useState('')
+  const [locations, setLocations] = useState([])
+  const [stores, setStores] = useState([])
+  const [locationId, setLocationId] = useState('')
+  const [storeId, setStoreId] = useState('')
   const [lines, setLines] = useState([])
   const [scannerOpen, setScannerOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -33,6 +39,56 @@ export default function CreateSalesOrder() {
   useEffect(() => {
     getAllCustomers().then(setCustomers).catch(() => {})
   }, [])
+
+  // Locations + stores; a new order starts at the store this phone last sold from.
+  useEffect(() => {
+    Promise.all([getAllLocations(), getAllStores(), isEdit ? null : getLastStore()])
+      .then(([locs, sts, last]) => {
+        setLocations(locs ?? [])
+        setStores(sts ?? [])
+        if (!last) return
+        const loc = (locs ?? []).find((l) => String(l.id) === String(last.location_id))
+        const st  = (sts ?? []).find((x) => String(x.id) === String(last.store_id))
+        if (loc && st && (st.location_id == null || String(st.location_id) === String(loc.id))) {
+          setLocationId(String(loc.id))
+          setStoreId(String(st.id))
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  /* ── The store the order sells from ─────────────────────────
+   * Only rolls in this store can be scanned, and the server checks the same on save.
+   * One location (or one store in it)? Used without asking. */
+  const effLocationId = locationId || (locations.length === 1 ? String(locations[0].id) : '')
+  const locationStores = useMemo(() => storesForLocation(stores, effLocationId), [stores, effLocationId])
+  const effStoreId = storeId || (effLocationId && locationStores.length === 1 ? String(locationStores[0].id) : '')
+  const locationName = locations.find((l) => String(l.id) === effLocationId)?.location_name ?? ''
+  const storeName    = stores.find((x) => String(x.id) === effStoreId)?.store_name ?? ''
+  // The scanner calls lookupPiece later; it reads the CURRENT store through this ref.
+  const scopeRef = useRef({})
+  scopeRef.current = effStoreId && effLocationId ? { storeId: effStoreId, locationId: effLocationId } : {}
+
+  /** Rolls scanned from the old store cannot be sold from a new one — ask, then clear them. */
+  const changeScope = (patch) => {
+    const apply = () => {
+      if (patch.locationId !== undefined) setLocationId(patch.locationId)
+      if (patch.storeId !== undefined) setStoreId(patch.storeId)
+      setLines([])
+    }
+    if (linesRef.current.length === 0) return apply()
+    Alert.alert('Change store?', 'Rolls already scanned from the current store will be removed from this order.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Yes, Change', style: 'destructive', onPress: apply },
+    ])
+  }
+
+  const openScanner = () => {
+    if (!effLocationId || !effStoreId) {
+      return Alert.alert('Select store', 'Select the Location and Store this order sells from before scanning.')
+    }
+    setScannerOpen(true)
+  }
 
   // Edit mode: prefill the form from the saved draft.
   useEffect(() => {
@@ -53,6 +109,8 @@ export default function CreateSalesOrder() {
           shipping_address: so.delivery_address ?? '',
         })
         setOrderDate(so.order_date ?? today())
+        setLocationId(so.location_id != null ? String(so.location_id) : '')
+        setStoreId(so.store_id != null ? String(so.store_id) : '')
         setRemarks(so.remarks ?? '')
         setLines((so.items ?? []).map((item, i) => ({
           key: `so-${item.id ?? i}`,
@@ -92,7 +150,7 @@ export default function CreateSalesOrder() {
 
     let scan
     try {
-      scan = await scanSalesPiece(code)
+      scan = await scanSalesPiece(code, scopeRef.current)
     } catch (e) {
       return {
         ok: false,
@@ -183,6 +241,8 @@ export default function CreateSalesOrder() {
 
   const save = async () => {
     if (!customer)             return Alert.alert('Missing', 'Select a customer first.')
+    if (!effLocationId)        return Alert.alert('Missing', 'Select the location this order sells from.')
+    if (!effStoreId)           return Alert.alert('Missing', 'Select the store this order sells from.')
     if (!isValidDate(orderDate)) return Alert.alert('Missing', 'Order date must be YYYY-MM-DD.')
     if (lines.length === 0)    return Alert.alert('Missing', 'Scan at least one roll.')
     const unpriced = lines.find((l) => l.unit_price === '' || isNaN(parseFloat(l.unit_price)))
@@ -196,6 +256,8 @@ export default function CreateSalesOrder() {
         customer_type:    customer.customer_type || null,
         sales_person_id:  user.user_id,
         delivery_address: customer.shipping_address || null,
+        location_id:      parseInt(effLocationId, 10),
+        store_id:         parseInt(effStoreId, 10),
         remarks:          remarks.trim() || null,
         status:           'draft',
         items: lines.map((l) => ({
@@ -213,6 +275,7 @@ export default function CreateSalesOrder() {
         ? await updateSalesOrder(editId, payload)
         : await createSalesOrder(payload)
       const so = res.data
+      setLastStore(effLocationId, effStoreId)
       Alert.alert('Saved as Draft', `Sales order ${so.so_no} was ${isEdit ? 'updated' : 'created'}.`, [
         { text: 'OK', onPress: () => router.replace(`/so/${so.id}`) },
       ])
@@ -245,6 +308,32 @@ export default function CreateSalesOrder() {
         />
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <View style={{ flex: 1 }}>
+            <PickerField
+              label="Location"
+              required
+              value={locationName}
+              items={locations.map((l) => ({ id: l.id, label: l.location_name, sub: l.location_code ?? '' }))}
+              onSelect={(item) => {
+                if (String(item.id) !== effLocationId) changeScope({ locationId: String(item.id), storeId: '' })
+              }}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <PickerField
+              label="Sell From Store"
+              required
+              value={storeName}
+              placeholder={effLocationId ? 'Select…' : 'Pick location first'}
+              disabled={!effLocationId}
+              items={locationStores.map((x) => ({ id: x.id, label: x.store_name, sub: x.store_code ?? '' }))}
+              onSelect={(item) => {
+                if (String(item.id) !== effStoreId) changeScope({ locationId: effLocationId, storeId: String(item.id) })
+              }}
+            />
+          </View>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flex: 1 }}>
             <Field label="Order Date" required>
               <Input value={orderDate} onChangeText={setOrderDate} placeholder="YYYY-MM-DD" autoCapitalize="none" />
             </Field>
@@ -262,11 +351,11 @@ export default function CreateSalesOrder() {
 
       <Btn
         title={totalPieces === 0 ? '📷  Scan Rolls' : `📷  Scan More Rolls (${totalPieces} scanned)`}
-        onPress={() => setScannerOpen(true)}
+        onPress={openScanner}
       />
 
       <Card title={`Items (${lines.length})`}>
-        {lines.length === 0 ? <Empty text="Scan a roll QR label to add items." /> : lines.map((l) => (
+        {lines.length === 0 ? <Empty text={storeName ? `Scan a roll QR label from ${storeName} to add items.` : 'Select a store, then scan a roll QR label.'} /> : lines.map((l) => (
           <View key={l.key} style={s.line}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Text style={[s.lineTitle, { flex: 1 }]}>
@@ -326,7 +415,7 @@ export default function CreateSalesOrder() {
         onClose={() => setScannerOpen(false)}
         onLookup={lookupPiece}
         onAdd={addScan}
-        summary={`${totalPieces} roll${totalPieces === 1 ? '' : 's'} on the order`}
+        summary={`${totalPieces} roll${totalPieces === 1 ? '' : 's'} on the order · ${storeName}`}
       />
     </Screen>
   )

@@ -228,7 +228,7 @@ class DeliveryOrderService
                 // (null = no store chosen yet, or the product may go below zero).
                 'store_stock'        => ! $item->is_scanned && $storeId !== null && $item->product !== null && ! $item->product->allow_minus
                     ? round($this->storeStock->available($item->product, $item->variant_id, $item->attribute_id, $storeId, $locationId)
-                        / max((float) $item->conversion_factor, self::EPSILON), 4)
+                        / ((float) $item->conversion_factor ?: 1.0), 4)
                     : null,
                 'fully_delivered'    => $item->is_scanned
                     ? $availablePieces === [] && $remaining <= self::EPSILON

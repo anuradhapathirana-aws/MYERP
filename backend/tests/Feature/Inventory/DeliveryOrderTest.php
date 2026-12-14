@@ -7,6 +7,7 @@ namespace Tests\Feature\Inventory;
 use App\Models\User;
 use App\Services\SettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Modules\Inventory\Models\CustomerMaster;
 use Modules\Inventory\Models\DeliveryOrderPiece;
 use Modules\Inventory\Models\GoodsReceivedNote;
@@ -599,6 +600,23 @@ class DeliveryOrderTest extends TestCase
             ->assertStatus(422);
 
         $this->assertSame(0, StockTransaction::where('reference_type', 'sales_delivery')->count());
+    }
+
+    public function test_source_store_stock_treats_a_zero_conversion_factor_as_one(): void
+    {
+        $product = Product::factory()->create(['allow_minus' => false]);
+        $so      = $this->makeConfirmedSoManual($product, 80);
+        [$storeId, $locationId] = $this->makeStoreAndLocation();
+        ProductLocationStore::create(['product_id' => $product->id, 'store_id' => $storeId, 'location_id' => $locationId, 'current_stock' => 50]);
+
+        // A line saved without a conversion factor must not divide the store stock by ~0.
+        $this->assertSame(1, DB::table('inv_sales_order_items')->where('so_id', $so->id)->update(['conversion_factor' => 0]));
+
+        $res = $this->actingAs($this->user)
+            ->getJson("/api/v1/delivery-orders/from-so/{$so->id}?store_id={$storeId}&location_id={$locationId}")
+            ->assertOk();
+
+        $this->assertEqualsWithDelta(50.0, (float) $res->json('data.items.0.store_stock'), 0.0001);
     }
 
     public function test_allow_minus_product_can_go_negative(): void

@@ -229,6 +229,9 @@ class ProductService
                 'location_id' => !empty($row['location_id']) ? (int) $row['location_id'] : null,
                 'store_id'    => !empty($row['store_id'])    ? (int) $row['store_id']    : null,
             ])
+            // The same location + store listed twice is one balance row, not two
+            // (the table has a unique index on product + store + location).
+            ->unique(fn($r) => "{$r['location_id']}:{$r['store_id']}")
             ->values();
 
         $incomingKeys = $incoming

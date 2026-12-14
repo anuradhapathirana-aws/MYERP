@@ -661,6 +661,18 @@ class StockTransferService
     {
         $split = false;
 
+        // Quantity each batch has already given to lines of THIS transfer, so a second
+        // line of the same product does not count the same batch stock again. Lines the
+        // user pinned to a batch claim theirs up front.
+        $scope = fn ($item, $batchId): string => $item->product_id . '|' . ($item->variant_id ?? 0) . '|' . ($item->attribute_id ?? 0) . '|' . $batchId;
+        $used  = [];
+        foreach ($items as $item) {
+            if (! $item->isRollLine() && $item->batch_id !== null) {
+                $key        = $scope($item, (int) $item->batch_id);
+                $used[$key] = ($used[$key] ?? 0.0) + (float) $item->base_quantity;
+            }
+        }
+
         foreach ($items as $item) {
             $product = $products->get($item->product_id);
             if ($item->isRollLine() || $item->batch_id !== null || ! $product?->is_batch) {
@@ -693,9 +705,15 @@ class StockTransferService
                 if ($remaining <= self::EPSILON) {
                     break;
                 }
-                $take      = min($remaining, (float) $batch->balance);
-                $parts[]   = [(int) $batch->batch_id, $take];
-                $remaining -= $take;
+                $key  = $scope($item, (int) $batch->batch_id);
+                $free = (float) $batch->balance - ($used[$key] ?? 0.0);
+                if ($free <= self::EPSILON) {
+                    continue;
+                }
+                $take        = min($remaining, $free);
+                $parts[]     = [(int) $batch->batch_id, $take];
+                $used[$key]  = ($used[$key] ?? 0.0) + $take;
+                $remaining  -= $take;
             }
             if ($parts === []) {
                 continue;

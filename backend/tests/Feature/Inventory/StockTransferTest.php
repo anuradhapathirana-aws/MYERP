@@ -597,6 +597,29 @@ class StockTransferTest extends TestCase
     }
 
 
+    public function test_two_lines_of_one_batch_product_share_the_batches(): void
+    {
+        $product = Product::factory()->quantityTracked()->create(['is_batch' => true]);
+        $b1 = Batch::create(['batch_no' => 'B1', 'product_id' => $product->id, 'expiry_date' => '2027-01-31', 'received_date' => '2026-12-01', 'initial_qty' => 8, 'current_qty' => 8, 'status' => 'active']);
+        $b2 = Batch::create(['batch_no' => 'B2', 'product_id' => $product->id, 'expiry_date' => '2027-03-31', 'received_date' => '2026-12-01', 'initial_qty' => 10, 'current_qty' => 10, 'status' => 'active']);
+        $this->receiveStock($product, $this->storeA1, $this->locA, 8, 100, batchId: $b1->id);
+        $this->receiveStock($product, $this->storeA1, $this->locA, 10, 100, batchId: $b2->id);
+
+        // 5 + 5 from a store holding B1 = 8 and B2 = 10: the second line must not
+        // count B1's 8 again — 8 from B1, then 2 from B2.
+        $id = $this->draft([
+            ['product_id' => $product->id, 'quantity' => 5],
+            ['product_id' => $product->id, 'quantity' => 5],
+        ], $this->storeA1, $this->locA, $this->storeB1, $this->locB);
+
+        $this->actingAs($this->user)->postJson("/api/v1/stock-transfers/{$id}/dispatch")->assertOk();
+
+        $out = fn (Batch $b): float => (float) StockTransaction::where('batch_id', $b->id)
+            ->where('store_id', $this->storeA1)->sum('qty_out');
+        $this->assertEqualsWithDelta(8.0, $out($b1), 1e-6);
+        $this->assertEqualsWithDelta(2.0, $out($b2), 1e-6);
+    }
+
     public function test_transfers_do_not_shift_the_average_cost(): void
     {
         $product = Product::factory()->quantityTracked()->create();
@@ -626,5 +649,22 @@ class StockTransferTest extends TestCase
 
         $this->actingAs($this->user)->postJson("/api/v1/stock-transfers/{$id}/receive")->assertStatus(422);
         $this->assertDatabaseHas('inv_stock_transfers', ['id' => $id, 'status' => 'dispatched']);
+    }
+
+    public function test_a_stock_position_has_one_balance_row(): void
+    {
+        $product = Product::factory()->create();
+        $storeId = $this->storeA1;
+        $locId   = $this->locA;
+
+        $first  = DB::transaction(fn () => ProductLocationStore::lockPosition($product->id, $storeId, $locId));
+        $second = DB::transaction(fn () => ProductLocationStore::lockPosition($product->id, $storeId, $locId));
+
+        $this->assertSame($first->id, $second->id);
+        $this->assertSame(1, ProductLocationStore::where('product_id', $product->id)->where('store_id', $storeId)->count());
+
+        // The unique index refuses a second row for the same position outright.
+        $this->expectException(\Illuminate\Database\UniqueConstraintViolationException::class);
+        ProductLocationStore::create(['product_id' => $product->id, 'store_id' => $storeId, 'location_id' => $locId, 'current_stock' => 0]);
     }
 }

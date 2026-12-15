@@ -6,6 +6,10 @@ export const getSalesOrders = (page = 1, filters = {}) =>
 export const getSalesOrder = (id) =>
   api.get(`/api/v1/sales-orders/${id}`).then((r) => r.data)
 
+/** Where this user sells from most — { location_id, store_id } or null when they have no orders yet. */
+export const getMyDefaultStore = () =>
+  api.get('/api/v1/sales-orders/my-default-store').then((r) => r.data.data ?? null)
+
 /** Backend always assigns the SO number; the app only ever sends status "draft". */
 export const createSalesOrder = (data) =>
   api.post('/api/v1/sales-orders', data).then((r) => r.data)

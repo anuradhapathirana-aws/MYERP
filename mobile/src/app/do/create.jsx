@@ -41,8 +41,9 @@ export default function CreateDeliveryOrder() {
   const [locationId, setLocationId] = useState('')
 
   useEffect(() => {
-    getAllStores().then((d) => setStores(d ?? [])).catch(() => {})
-    getAllLocations().then((d) => setLocations(d ?? [])).catch(() => {})
+    Promise.all([getAllLocations(), getAllStores()])
+      .then(([locs, sts]) => { setLocations(locs); setStores(sts) })
+      .catch((e) => Alert.alert('Load failed', apiErrorMessage(e, 'Could not load locations and stores.')))
   }, [])
 
   const locationStores = useMemo(() => storesForLocation(stores, locationId), [stores, locationId])

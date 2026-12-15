@@ -98,6 +98,35 @@ class SalesOrderService
         return $this->buildSoNo(lock: false);
     }
 
+    /**
+     * Where a user usually sells from: the location on most of the orders they created,
+     * then the store they used most at that location. Ties go to the most recent.
+     *
+     * @return array{location_id:int, store_id:int|null}|null  null when the user has no orders yet
+     */
+    public function defaultStoreFor(int $userId): ?array
+    {
+        $mostUsed = fn (string $column) => SalesOrder::query()
+            ->where('created_by', $userId)
+            ->whereNotNull($column)
+            ->select($column)
+            ->groupBy($column)
+            ->orderByRaw('COUNT(*) DESC')
+            ->orderByRaw('MAX(id) DESC');
+
+        $locationId = $mostUsed('location_id')->value('location_id');
+        if ($locationId === null) {
+            return null;
+        }
+
+        $storeId = $mostUsed('store_id')->where('location_id', $locationId)->value('store_id');
+
+        return [
+            'location_id' => (int) $locationId,
+            'store_id'    => $storeId !== null ? (int) $storeId : null,
+        ];
+    }
+
     public function create(SalesOrderData $data): SalesOrder
     {
         return DB::transaction(function () use ($data): SalesOrder {

@@ -7,6 +7,7 @@ namespace Tests\Feature\Inventory;
 use App\Models\User;
 use App\Services\SettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Modules\Inventory\Models\Attribute;
 use Modules\Inventory\Models\AttributeType;
 use Modules\Inventory\Models\Category;
@@ -690,5 +691,79 @@ class SalesOrderTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.unit_price', null)
             ->assertJsonPath('data.cost_price', 200);
+    }
+
+    /** A bare order row for the default-store tests: only who made it and where it sold from matter. */
+    private function orderAt(int $createdBy, ?int $locationId, ?int $storeId, ?string $deletedAt = null): void
+    {
+        static $n = 0;
+        $n++;
+
+        DB::table('inv_sales_orders')->insert([
+            'so_no'           => "SO-T-{$n}",
+            'customer_id'     => $this->customer->id,
+            'sales_person_id' => $createdBy,
+            'order_date'      => '2026-12-01',
+            'location_id'     => $locationId,
+            'store_id'        => $storeId,
+            'created_by'      => $createdBy,
+            'created_at'      => now(),
+            'updated_at'      => now(),
+            'deleted_at'      => $deletedAt,
+        ]);
+    }
+
+    public function test_my_default_store_is_null_without_orders(): void
+    {
+        $this->actingAs($this->user)
+            ->getJson('/api/v1/sales-orders/my-default-store')
+            ->assertOk()
+            ->assertJsonPath('data', null);
+    }
+
+    public function test_my_default_store_returns_most_used_location_then_its_most_used_store(): void
+    {
+        $other = User::factory()->create();
+
+        // Location 1: three orders, mostly from store 12. Location 2: two orders.
+        $this->orderAt($this->user->id, 1, 11);
+        $this->orderAt($this->user->id, 1, 12);
+        $this->orderAt($this->user->id, 1, 12);
+        $this->orderAt($this->user->id, 2, 21);
+        $this->orderAt($this->user->id, 2, 21);
+        // Not counted: another user's orders, and a deleted one.
+        foreach (range(1, 5) as $_) {
+            $this->orderAt($other->id, 2, 21);
+        }
+        $this->orderAt($this->user->id, 2, 21, now()->toDateTimeString());
+        $this->orderAt($this->user->id, 2, 21, now()->toDateTimeString());
+
+        $this->actingAs($this->user)
+            ->getJson('/api/v1/sales-orders/my-default-store')
+            ->assertOk()
+            ->assertJsonPath('data.location_id', 1)
+            ->assertJsonPath('data.store_id', 12);
+    }
+
+    public function test_my_default_store_tie_goes_to_the_most_recent(): void
+    {
+        $this->orderAt($this->user->id, 1, 11);
+        $this->orderAt($this->user->id, 2, 21);
+
+        $this->actingAs($this->user)
+            ->getJson('/api/v1/sales-orders/my-default-store')
+            ->assertOk()
+            ->assertJsonPath('data.location_id', 2)
+            ->assertJsonPath('data.store_id', 21);
+    }
+
+    public function test_my_default_store_requires_create_permission(): void
+    {
+        $viewer = User::factory()->create(['active_modules' => ['inventory']]);
+        $viewer->givePermissionTo('view_sales_orders');
+
+        $this->actingAs($viewer)
+            ->getJson('/api/v1/sales-orders/my-default-store')
+            ->assertForbidden();
     }
 }

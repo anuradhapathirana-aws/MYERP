@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { apiErrorMessage } from '../../api/client'
 import { getAllCustomers } from '../../api/customers'
-import { createSalesOrder, getSalesOrder, scanSalesPiece, updateSalesOrder } from '../../api/salesOrders'
+import { createSalesOrder, getMyDefaultStore, getSalesOrder, scanSalesPiece, updateSalesOrder } from '../../api/salesOrders'
 import { getAllLocations, getAllStores, storesForLocation } from '../../api/stores'
 import Scanner from '../../components/Scanner'
 import { Btn, Card, Empty, Field, Input, Loading, PickerField, Screen } from '../../components/ui'
@@ -40,21 +40,26 @@ export default function CreateSalesOrder() {
     getAllCustomers().then(setCustomers).catch(() => {})
   }, [])
 
-  // Locations + stores; a new order starts at the store this phone last sold from.
+  // Locations + stores. A new order starts at the only location, else the one this user sells
+  // from most (server-counted), else the one this phone last sold from; the store likewise.
   useEffect(() => {
-    Promise.all([getAllLocations(), getAllStores(), isEdit ? null : getLastStore()])
-      .then(([locs, sts, last]) => {
-        setLocations(locs ?? [])
-        setStores(sts ?? [])
-        if (!last) return
-        const loc = (locs ?? []).find((l) => String(l.id) === String(last.location_id))
-        const st  = (sts ?? []).find((x) => String(x.id) === String(last.store_id))
-        if (loc && st && (st.location_id == null || String(st.location_id) === String(loc.id))) {
-          setLocationId(String(loc.id))
+    const defaultStore = isEdit ? null : getMyDefaultStore().catch(() => null).then((d) => d ?? getLastStore())
+    Promise.all([getAllLocations(), getAllStores(), defaultStore])
+      .then(([locs, sts, def]) => {
+        setLocations(locs)
+        setStores(sts)
+        if (isEdit) return
+        const loc = locs.length === 1
+          ? locs[0]
+          : locs.find((l) => def && String(l.id) === String(def.location_id))
+        if (!loc) return
+        setLocationId(String(loc.id))
+        const st = sts.find((x) => def && String(x.id) === String(def.store_id))
+        if (st && (st.location_id == null || String(st.location_id) === String(loc.id))) {
           setStoreId(String(st.id))
         }
       })
-      .catch(() => {})
+      .catch((e) => Alert.alert('Load failed', apiErrorMessage(e, 'Could not load locations and stores.')))
   }, [])
 
   /* ── The store the order sells from ─────────────────────────

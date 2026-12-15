@@ -387,6 +387,8 @@ Route::middleware(['auth:sanctum', 'module:inventory'])->prefix('v1')->group(fun
     // ── Sales Orders ─────────────────────────────────────────────────────────
     Route::get('sales-orders/next-so-no', [SalesOrderController::class, 'nextSoNo'])
         ->name('inventory.sales-orders.next-so-no');
+    Route::get('sales-orders/my-default-store', [SalesOrderController::class, 'myDefaultStore'])
+        ->name('inventory.sales-orders.my-default-store');
     Route::get('sales-orders/order-sources', [SalesOrderController::class, 'orderSources'])
         ->name('inventory.sales-orders.order-sources');
     Route::get('sales-orders/scan-piece/{pieceCode}', [SalesOrderController::class, 'scanPiece'])

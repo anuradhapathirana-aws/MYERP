@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { CopyCheck, Layers, Lock, Plus, Trash2, Wand2 } from 'lucide-react'
 import { confirmDelete, showWarning } from '../../utils/alerts'
 import { PRICE_FIELDS, variantKey, variantLabel } from '../../utils/productVariants'
 import { afterTaxOf } from '../../utils/vat'
-import { fmtMoney } from '../../utils/currency'
+import AfterTaxInput from './AfterTaxInput'
 
 const INPUT_CLS = 'block w-full rounded-md border-2 border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs text-slate-800 placeholder-slate-400 outline-none transition-all focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/15'
 const INPUT_ERR_CLS = 'block w-full rounded-md border-2 border-red-300 bg-red-50/40 px-1.5 py-0.5 text-xs text-slate-800 outline-none focus:border-red-500 focus:bg-white focus:ring-2 focus:ring-red-500/15'
@@ -29,7 +29,7 @@ const newVariant = (ids, allAttributes) => ({
  * Admin adds just the variants they sell ("+ Add": one value per type), or
  * generates every combination at once and unticks the unwanted ones.
  */
-export default function ProductVariantsCard({ variants, onChange, productAttributes, attributeTypes, allAttributes, salesChannels, costDetails, errors = {} }) {
+export default function ProductVariantsCard({ variants, onChange, productAttributes, attributeTypes, allAttributes, salesChannels, costDetails, vatPct, errors = {} }) {
   const channelOptions = salesChannels.filter((c) =>
     costDetails.some((r) => String(r.sales_channel_id) === String(c.id))
   )
@@ -227,7 +227,12 @@ export default function ProductVariantsCard({ variants, onChange, productAttribu
                     </div>
                   </th>
                   {PRICE_FIELDS.map(({ key, label }) => (
-                    <th key={key} className="w-24 px-1.5 py-1 text-right">{label}</th>
+                    <Fragment key={key}>
+                      <th className="w-24 px-1.5 py-1 text-right">{label}</th>
+                      {key === 'selling_price' && (
+                        <th className="w-24 px-1.5 py-1 text-right" title="Before Tax + VAT — type in either box, the other fills in">After Tax</th>
+                      )}
+                    </Fragment>
                   ))}
                   <th className="sticky right-0 w-8 bg-slate-100 px-1.5 py-1" />
                 </tr>
@@ -291,7 +296,8 @@ export default function ProductVariantsCard({ variants, onChange, productAttribu
                         {err(idx, 'cost_price') && <p className="text-[10px] text-red-500">{err(idx, 'cost_price')}</p>}
                       </td>
                       {PRICE_FIELDS.map(({ key }) => (
-                        <td key={key} className="px-1.5 py-1">
+                        <Fragment key={key}>
+                        <td className="px-1.5 py-1">
                           <input
                             type="number"
                             min="0"
@@ -303,12 +309,24 @@ export default function ProductVariantsCard({ variants, onChange, productAttribu
                             title="Empty = product price"
                             className={`${INPUT_CLS} text-right`}
                           />
-                          {key === 'selling_price' && afterTaxOf(prices[key]) != null && (
-                            <p className="mt-0.5 text-right text-[9px] leading-none text-slate-400" title="Before Tax + VAT — shown for reference">
-                              After Tax: {fmtMoney(afterTaxOf(prices[key]))}
-                            </p>
-                          )}
                         </td>
+                        {key === 'selling_price' && (
+                          <td className="px-1.5 py-1">
+                            {/* Keyed by channel: switching "Prices for" never carries typed text over */}
+                            <AfterTaxInput
+                              key={activeChannelId}
+                              beforeTax={prices[key]}
+                              vatPct={vatPct}
+                              onChange={(value) => updatePrice(idx, key, value)}
+                              disabled={!activeChannelId}
+                              placeholder={vatPct != null && afterTaxOf(defaultPrices[key], vatPct) != null
+                                ? String(Number(afterTaxOf(defaultPrices[key], vatPct).toFixed(4)))
+                                : '—'}
+                              className={`${INPUT_CLS} text-right`}
+                            />
+                          </td>
+                        )}
+                        </Fragment>
                       ))}
                       <td className="sticky right-0 bg-white px-1.5 py-1 text-center">
                         <button

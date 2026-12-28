@@ -38,6 +38,7 @@ import Money from '../../components/ui/Money'
 import ReturnedChequesAlert from '../../components/inventory/ReturnedChequesAlert'
 import { confirmAction, showError, showSuccess, showWarning } from '../../utils/alerts'
 import { CURRENCY, amountStep, fmtMoney, fmtMoneyWithSymbol, roundAmount, roundAmountInput } from '../../utils/currency'
+import { beforeTaxOf, looksVatIncluded } from '../../utils/vat'
 
 const CUSTOMER_TYPES = ['Trade', 'Retail', 'Wholesale', 'Corporate']
 
@@ -246,6 +247,7 @@ function emptyItem() {
     stock_tracking:  'roll', // 'quantity' = finished goods etc.: typed qty + colour, never rolls
     colour_stock:    null, // quantity lines: { [attribute_id]: qty } (null = not fetched / allow_minus)
     cost_hint:       null, // break-even price (costing landed + SSCL + VAT, else GRN cost) — below-cost basis on manual lines
+    list_price:      null, // the product's price-list price, Before Tax per stocking UOM — basis of the "typed with VAT?" warning
     no_selling_price: false, // product has no price-list selling price configured
     proforma_item_id: null, // line recalled from a proforma ("Create SO from Proforma") — keeps the quoted price
     expanded:        false,
@@ -373,6 +375,18 @@ function isBelowCost(row, factor = 1, discountEnabled = false) {
   const disc  = discountEnabled ? (parseFloat(row.discount) || 0) : 0
   const price = priceInBase(row, factor) * (1 - disc / 100)
   return cost != null && price > 0 && price < cost
+}
+
+/**
+ * The Before Tax price the system itself would fill, per the stocking UOM: the roll's
+ * shipment price, else the variant's price, else the product's. Null = unknown.
+ */
+function rowListPrice(row) {
+  const variant = row.variant_id
+    ? row.variant_options.find((v) => String(v.id) === String(row.variant_id))
+    : null
+  const price = row.pieces[0]?.selling_price ?? variant?.selling_price ?? row.list_price
+  return price != null ? Number(price) : null
 }
 
 /** QR labels encode "{frontend_url}/inventory/pieces/{piece_code}" — accept both the raw code and the full URL. */
@@ -609,6 +623,33 @@ export default function SalesOrderFormPage() {
     return factor ? Number(basePrice) * factor : Number(basePrice)
   }
 
+  /**
+   * The list price (per the line's price unit) when the typed price looks like it already
+   * carries VAT, else null. Proforma lines are exempt: they keep the quoted price.
+   */
+  const vatTypedListPrice = (row) => {
+    if (!row.product_id || row.proforma_item_id) return null
+    const list = priceInPriceUom(rowListPrice(row), row)
+    return looksVatIncluded(row.unit_price, list, row.vat_pct) ? list : null
+  }
+
+  /** Warn (never block) under the price input, with a one-click fix. */
+  const renderVatTypedWarning = (row, idx) => {
+    const list = vatTypedListPrice(row)
+    if (list == null) return null
+    const net = priceText(beforeTaxOf(row.unit_price, row.vat_pct))
+    return (
+      <p className="mt-0.5 text-[9px] font-semibold leading-tight text-amber-600">
+        Price with VAT? List price is {fmt(list)} Before Tax.{' '}
+        <button type="button" onClick={() => setRowField(idx, 'unit_price', net)}
+          title={`Take ${row.vat_pct}% VAT out of the typed price`}
+          className="font-bold text-indigo-600 underline hover:text-indigo-800">
+          Use {fmt(net)}
+        </button>
+      </p>
+    )
+  }
+
   /** Re-price a line when its PRICE unit changes: 400/m becomes 365.76/yd, not 400/yd. */
   const repriceForPriceUnit = (row, previousUnitId) => {
     const from = unitById.get(String(previousUnitId ?? ''))
@@ -755,6 +796,12 @@ export default function SalesOrderFormPage() {
           setItems((prev) => prev.map((row) => row._key === r._key ? { ...row, available_stock: stock } : row))
         }).catch(() => { /* silent — server guard still applies on save */ })
         if (isQtyRow(r)) loadColourStock(setItems, r._key, r.product_id, soScope)
+      })
+      // Price-list prices, so an edited price gets the same "typed with VAT?" check
+      new Set(newItems.filter((r) => r.product_id && !r.proforma_item_id).map((r) => r.product_id)).forEach((productId) => {
+        getProductSalePrice(productId).then(({ unit_price }) => {
+          setItems((prev) => prev.map((row) => row.product_id === productId ? { ...row, list_price: unit_price ?? null } : row))
+        }).catch(() => { /* silent — the line just gets no warning */ })
       })
       // Variant products: load their variants (stock + price) for the picker
       newItems.filter((r) => isQtyRow(r) && r.product_id).forEach((r) => loadVariantOptions(setItems, r._key, r.product_id, soScope))
@@ -1010,6 +1057,7 @@ export default function SalesOrderFormPage() {
             variant_id:   '',
             variant_options: [],
             allow_minus:  Boolean(product.allow_minus),
+            list_price:   null,
             available_count: null,
             available_stock: null,
             stock_tracking: product.stock_tracking ?? 'roll',
@@ -1045,6 +1093,7 @@ export default function SalesOrderFormPage() {
             unit_price:       !row.unit_price && listPrice != null ? priceText(listPrice) : row.unit_price,
             cost_hint:        cost_floor ?? cost_price ?? null,
             vat_pct:          row.vat_pct || (vat_pct != null ? String(vat_pct) : ''),
+            list_price:       unit_price ?? null,
             no_selling_price: unit_price == null,
           }
         }))
@@ -1492,6 +1541,21 @@ export default function SalesOrderFormPage() {
       if (!ok) return
     }
 
+    // Prices are Before Tax and the invoice adds VAT: one typed with VAT inside
+    // would charge the customer VAT twice. Warn only — a higher price can be intended.
+    const vatTypedLines = items.filter((r) => vatTypedListPrice(r) != null)
+    if (vatTypedLines.length > 0) {
+      const names = vatTypedLines.map((r) => r.product_name).filter(Boolean).join(', ')
+      const ok = await confirmAction({
+        title: 'Price typed with VAT?',
+        message: `${vatTypedLines.length} line(s) are priced well above the Before Tax list price${names ? ` (${names})` : ''}. The invoice adds VAT on top of this price. Save anyway?`,
+        confirmText: 'Yes, Save',
+        confirmColor: '#d97706',
+        icon: 'warning',
+      })
+      if (!ok) return
+    }
+
     setErrors({})
     nextActionRef.current = nextAction
     saveMutation.mutate({
@@ -1904,6 +1968,7 @@ export default function SalesOrderFormPage() {
                               Below cost ({fmtMoneyWithSymbol(rowCostBasis(row) * factor)}/{conv?.lineSymbol ?? ''})
                             </p>
                           )}
+                          {renderVatTypedWarning(row, idx)}
                           {afterTax(row) != null && (
                             <span className="text-[9px] leading-none text-slate-400" title={`Before Tax + ${row.vat_pct}% VAT`}>
                               After Tax: {fmt(afterTax(row))}
@@ -2111,6 +2176,12 @@ export default function SalesOrderFormPage() {
                 {isBelowCost(row, conversionFor(row)?.factor ?? 1, discountEnabled) && (
                   <p className="mt-0.5 text-[9px] font-semibold leading-tight text-amber-600">
                     Below cost ({fmtMoneyWithSymbol(rowCostBasis(row) * (conversionFor(row)?.factor ?? 1))})
+                  </p>
+                )}
+                {renderVatTypedWarning(row, idx)}
+                {afterTax(row) != null && (
+                  <p className="mt-0.5 text-[9px] leading-tight text-slate-400" title={`Before Tax + ${row.vat_pct}% VAT`}>
+                    After Tax: {fmt(afterTax(row))}
                   </p>
                 )}
                 {row.no_selling_price && !row.unit_price && (

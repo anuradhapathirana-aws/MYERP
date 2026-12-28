@@ -10,14 +10,14 @@ import { getAllLocations } from '../../api/locations'
 import { getAllSalesChannels } from '../../api/salesChannels'
 import { getAllStores } from '../../api/stores'
 import { getAllSuppliers } from '../../api/suppliers'
+import { currentTaxesQuery } from '../../api/taxes'
 import { getAllUnitTypesFlat } from '../../api/unitTypes'
 import Breadcrumb from '../../components/Breadcrumb'
 import TreeSelect from '../../components/TreeSelect'
+import AfterTaxInput from '../../components/inventory/AfterTaxInput'
 import ProductVariantsCard from '../../components/inventory/ProductVariantsCard'
 import { variantsFromApi, variantsToPayload } from '../../utils/productVariants'
 import { showError, showSuccess } from '../../utils/alerts'
-import { afterTaxOf } from '../../utils/vat'
-import { fmtMoney } from '../../utils/currency'
 
 const PRODUCT_TYPES   = ['Inventory', 'Fabric', 'Finished Good', 'Raw Material', 'Service']
 // How stock is counted: Roll = QR-labelled rolls on GRN/SO/DO; Quantity = plain qty (+ colour).
@@ -255,6 +255,15 @@ function validateCostRow(row) {
 }
 
 // Inline input for cost detail rows — no Field wrapper, smaller
+const costInputCls = (disabled, invalid) => [
+  'block w-full rounded-md border-2 px-2 py-1 text-xs outline-none transition-all',
+  disabled
+    ? 'border-slate-100 bg-slate-100 text-slate-400 cursor-not-allowed'
+    : invalid
+      ? 'border-red-300 bg-red-50/40 text-slate-800 focus:border-red-500 focus:bg-white focus:ring-2 focus:ring-red-500/15'
+      : 'border-slate-200 bg-slate-50 text-slate-800 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/15',
+].join(' ')
+
 function CostInput({ value, onChange, onBlur, disabled, placeholder, type = 'number', error, touched, ...props }) {
   return (
     <input
@@ -265,14 +274,7 @@ function CostInput({ value, onChange, onBlur, disabled, placeholder, type = 'num
       disabled={disabled}
       placeholder={placeholder}
       autoComplete="off"
-      className={[
-        'block w-full rounded-md border-2 px-2 py-1 text-xs outline-none transition-all',
-        disabled
-          ? 'border-slate-100 bg-slate-100 text-slate-400 cursor-not-allowed'
-          : error && touched
-            ? 'border-red-300 bg-red-50/40 text-slate-800 focus:border-red-500 focus:bg-white focus:ring-2 focus:ring-red-500/15'
-            : 'border-slate-200 bg-slate-50 text-slate-800 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/15',
-      ].join(' ')}
+      className={costInputCls(disabled, error && touched)}
       {...props}
     />
   )
@@ -514,7 +516,7 @@ function MarginField({ row, handle, toggleMarginType }) {
   )
 }
 
-function CostDetailCard({ row, idx, salesChannels, allUnitTypes, usedChannelIds, onChange, onRemove, isSingle, rowErrors, rowTouched, onFieldBlur }) {
+function CostDetailCard({ row, idx, salesChannels, allUnitTypes, usedChannelIds, onChange, onRemove, isSingle, rowErrors, rowTouched, onFieldBlur, vatPct }) {
   const avgPrice = computeAverage(row.cost_price, row.selling_price)
   const re = rowErrors  ?? {}
   const rt = rowTouched ?? {}
@@ -628,11 +630,20 @@ function CostDetailCard({ row, idx, salesChannels, allUnitTypes, usedChannelIds,
         min="0" step="0.0001" placeholder="0.00"
         error={re.selling_price} touched={rt.selling_price}
       />
-      {afterTaxOf(row.selling_price) != null && (
-        <p className="mt-0.5 text-[10px] leading-none text-slate-400" title="Before Tax + VAT — what a Non Tax invoice bills; shown for reference">
-          After Tax: {fmtMoney(afterTaxOf(row.selling_price))}
-        </p>
-      )}
+    </Field>
+  )
+
+  // Same price with VAT: typing in either box fills the other; only Before Tax is saved
+  const afterTaxField = (
+    <Field label={vatPct != null ? `After Tax (+${vatPct}% VAT)` : 'After Tax'}>
+      <AfterTaxInput
+        beforeTax={row.selling_price}
+        vatPct={vatPct}
+        onChange={(value) => handle('selling_price')({ target: { value } })}
+        onBlur={() => onFieldBlur?.('selling_price')}
+        placeholder="0.00"
+        className={costInputCls(vatPct == null, re.selling_price && rt.selling_price)}
+      />
     </Field>
   )
 
@@ -697,10 +708,11 @@ function CostDetailCard({ row, idx, salesChannels, allUnitTypes, usedChannelIds,
             {uomGroupedField}
             {numUnitsField}
           </div>
-          <div className="grid grid-cols-6 gap-2.5">
+          <div className="grid grid-cols-7 gap-2.5">
             {costPriceField}
             <MarginField row={row} handle={handle} toggleMarginType={toggleMarginType} />
             {sellingPriceField}
+            {afterTaxField}
             {maxPriceField}
             {minPriceField}
             {wholesalePriceField}
@@ -719,10 +731,11 @@ function CostDetailCard({ row, idx, salesChannels, allUnitTypes, usedChannelIds,
             {uomGroupedField}
             {numUnitsField}
           </div>
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-4 gap-2.5">
             {costPriceField}
             <MarginField row={row} handle={handle} toggleMarginType={toggleMarginType} />
             {sellingPriceField}
+            {afterTaxField}
           </div>
           <div className="grid grid-cols-3 gap-2.5">
             {maxPriceField}
@@ -743,6 +756,9 @@ function CostDetailCard({ row, idx, salesChannels, allUnitTypes, usedChannelIds,
 export default function ProductFormPage() {
   const { id }      = useParams()
   const isEditing   = Boolean(id)
+  // VAT in force from the Tax master — converts between the Before / After Tax boxes
+  const { data: currentTaxes } = useQuery(currentTaxesQuery)
+  const vatPct = currentTaxes?.vat ?? null
   const navigate    = useNavigate()
   const queryClient = useQueryClient()
 
@@ -1551,6 +1567,7 @@ export default function ProductFormPage() {
                     onChange={handleCostChange}
                     onRemove={removeCostRow}
                     isSingle={f.cost_details.length === 1}
+                    vatPct={vatPct}
                     rowErrors={channelErrors[idx]  ?? {}}
                     rowTouched={channelTouched[idx] ?? {}}
                     onFieldBlur={(field) => handleCostFieldBlur(idx, field)}
@@ -1571,6 +1588,7 @@ export default function ProductFormPage() {
             allAttributes={allAttributes}
             salesChannels={salesChannels}
             costDetails={f.cost_details}
+            vatPct={vatPct}
             errors={e}
           />
         )}

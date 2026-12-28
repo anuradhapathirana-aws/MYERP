@@ -13,3 +13,21 @@ export const afterTaxOf = (beforeTax, vatPct = DEFAULT_VAT_PCT) => {
   const n = parseFloat(beforeTax)
   return n > 0 ? n * (1 + (Number(vatPct) || 0) / 100) : null
 }
+
+/** After Tax → Before Tax. Null when there is no price. */
+export const beforeTaxOf = (afterTax, vatPct = DEFAULT_VAT_PCT) => {
+  const n = parseFloat(afterTax)
+  return n > 0 ? n / (1 + (Number(vatPct) || 0) / 100) : null
+}
+
+/**
+ * Does a typed Before Tax price look like it already has VAT inside? True from halfway
+ * between the list price and its After Tax price, so a slightly discounted After Tax
+ * price is still caught while a small mark-up is not.
+ */
+export const looksVatIncluded = (typedPrice, listPrice, vatPct) => {
+  const typed = parseFloat(typedPrice)
+  const list  = parseFloat(listPrice)
+  const vat   = parseFloat(vatPct)
+  return typed > 0 && list > 0 && vat > 0 && typed >= list * (1 + vat / 200)
+}

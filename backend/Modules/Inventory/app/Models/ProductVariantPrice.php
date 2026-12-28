@@ -28,8 +28,8 @@ class ProductVariantPrice extends Model
     protected $casts = [
         'variant_id'       => 'integer',
         'sales_channel_id' => 'integer',
-        'cost_price'       => 'decimal:4',
-        'selling_price'    => 'decimal:4',
+        'cost_price'       => 'decimal:8',
+        'selling_price'    => 'decimal:8',
         'wholesale_price'  => 'decimal:4',
         'min_price'        => 'decimal:4',
         'max_price'        => 'decimal:4',

@@ -133,6 +133,25 @@ class ProductVariantTest extends TestCase
         $this->assertSame($red->id, $variant->colourAttributeId());
     }
 
+    /** 2,373.75 with 18% VAT is 2,011.65254237 before it: 4 decimals would show 2,373.7499. */
+    public function test_variant_selling_price_keeps_eight_decimals(): void
+    {
+        $product = $this->product();
+        $red     = $this->value('Colour', 'Red');
+
+        $this->actingAs($this->user)
+            ->putJson("/api/v1/products/{$product->id}", $this->payload($product, [$red], [[
+                'attribute_ids' => [$red->id],
+                'prices'        => [['sales_channel_id' => $this->channel->id, 'selling_price' => 2011.65254237]],
+            ]]))
+            ->assertOk();
+
+        $this->actingAs($this->user)
+            ->getJson("/api/v1/products/{$product->id}")
+            ->assertOk()
+            ->assertJsonPath('data.variants.0.prices.0.selling_price', 2011.65254237);
+    }
+
     public function test_same_combination_twice_is_one_variant(): void
     {
         $red     = $this->value('Colour', 'Red');

@@ -13,6 +13,7 @@ use Modules\Inventory\Models\GoodsReceivedNote;
 use Modules\Inventory\Models\GoodsReceivedNoteItem;
 use Modules\Inventory\Models\GrnItemPiece;
 use Modules\Inventory\Models\Product;
+use Modules\Inventory\Models\ProductLocationStore;
 use Modules\Inventory\Models\SalesOrder;
 use Modules\Inventory\Models\UnitCategory;
 use Modules\Inventory\Models\UnitConversion;
@@ -50,6 +51,7 @@ class SalesOrderPriceUnitTest extends TestCase
 
         $permissions = [
             'view_sales_orders', 'create_sales_orders',
+            'view_delivery_orders', 'create_delivery_orders', 'edit_delivery_orders',
             'view_invoices', 'create_invoices',
         ];
         foreach ($permissions as $perm) {
@@ -118,6 +120,9 @@ class SalesOrderPriceUnitTest extends TestCase
             'location_id' => $this->sellFrom()['location_id'],
         ]);
 
+        // The balance the GRN would have posted, so a DO can take the roll out of stock.
+        ProductLocationStore::create(['product_id' => $product->id, 'current_stock' => $metres] + $this->sellFrom());
+
         return ['product' => $product, 'roll' => $roll];
     }
 
@@ -138,6 +143,25 @@ class SalesOrderPriceUnitTest extends TestCase
                 'piece_codes'   => [$roll->piece_code],
             ], $lineOverrides)],
         ]);
+    }
+
+    /** Deliver the SO's roll and confirm the DO — an invoice bills a confirmed DO. */
+    private function confirmedDo(int $soId, GrnItemPiece $roll): int
+    {
+        $doId = $this->actingAs($this->user)->postJson('/api/v1/delivery-orders', [
+            'so_id'         => $soId,
+            'delivery_date' => '2026-07-16',
+            'items'         => [[
+                'so_item_id' => DB::table('inv_sales_order_items')->where('so_id', $soId)->value('id'),
+                'piece_ids'  => [$roll->id],
+            ]],
+        ])->assertCreated()->json('data.id');
+
+        $this->actingAs($this->user)
+            ->patchJson("/api/v1/delivery-orders/{$doId}/status", ['status' => 'confirmed'])
+            ->assertOk();
+
+        return $doId;
     }
 
     // ── The cheat itself ─────────────────────────────────────────────────────
@@ -229,7 +253,7 @@ class SalesOrderPriceUnitTest extends TestCase
         $soId = $this->postSo($product, $roll)->json('data.id');
 
         $invoice = $this->actingAs($this->user)->postJson('/api/v1/invoices', [
-            'so_id'        => $soId,
+            'do_id'        => $this->confirmedDo($soId, $roll),
             'invoice_date' => '2026-07-16',
             'invoice_type' => 'non_tax',
         ]);
@@ -240,16 +264,25 @@ class SalesOrderPriceUnitTest extends TestCase
 
         $row = DB::table('inv_invoice_items')->where('id', $itemId)->first();
 
-        // Quantity stays in yards, the price stays the per-metre figure, and the
-        // amount is their raw product — exactly what the SO promised.
+        // Quantity stays in yards and the price stays the per-metre figure. A non-tax
+        // invoice carries the VAT inside the price: 500/m + 18% = 590/m, tax 0.
         $this->assertSame(100.0, (float) $row->quantity);
         $this->assertSame((int) $this->yard->id, (int) $row->unit_id);
         $this->assertSame((int) $this->metre->id, (int) $row->price_unit_id);
-        $this->assertSame(500.0, (float) $row->unit_price);
-        $this->assertSame(50000.0, (float) $row->line_total);
+        $this->assertSame(590.0, (float) $row->unit_price);
+        $this->assertSame(0.0, (float) $row->tax);
+        // 100 yd x 590/m — the numbers multiply as-is, no yd->m conversion.
+        $this->assertSame(59000.0, (float) $row->line_total);
+
+        // The delivery took only the converted 91.44 m of the 100 m out of stock.
+        $this->assertEqualsWithDelta(
+            100 - 100 / self::YARDS_PER_METRE,
+            (float) ProductLocationStore::where('product_id', $product->id)->sum('current_stock'),
+            0.001,
+        );
     }
 
-    public function test_tax_invoice_restates_the_costing_price_per_the_price_unit(): void
+    public function test_tax_invoice_bills_the_before_tax_price_per_the_price_unit(): void
     {
         ['product' => $product, 'roll' => $roll] = $this->productWithRoll(100.0);
 
@@ -284,10 +317,10 @@ class SalesOrderPriceUnitTest extends TestCase
             'updated_at'            => now(),
         ]);
 
-        $soId = $this->postSo($product, $roll, ['unit_price' => 590])->json('data.id');
+        $soId = $this->postSo($product, $roll, ['unit_price' => 500])->json('data.id');
 
         $invoice = $this->actingAs($this->user)->postJson('/api/v1/invoices', [
-            'so_id'        => $soId,
+            'do_id'        => $this->confirmedDo($soId, $roll),
             'invoice_date' => '2026-07-16',
             'invoice_type' => 'tax',
         ]);
@@ -295,7 +328,7 @@ class SalesOrderPriceUnitTest extends TestCase
 
         $row = DB::table('inv_invoice_items')->where('id', $invoice->json('data.items.0.id'))->first();
 
-        // The price unit is the metre, so the costing's per-metre before-tax price
+        // The price unit is the metre, so the SO's per-metre before-tax price
         // bills AS-IS against the yard quantity — no x0.9144 restatement.
         $this->assertSame(500.0, (float) $row->unit_price);
         $this->assertSame(18.0, (float) $row->tax);

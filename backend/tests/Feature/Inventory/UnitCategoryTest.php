@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\SettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Inventory\Models\UnitCategory;
+use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 class UnitCategoryTest extends TestCase
@@ -21,10 +22,17 @@ class UnitCategoryTest extends TestCase
         parent::setUp();
 
         app(SettingsService::class)->set('module.inventory', true);
+        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+
+        $permissions = ['view_unit_categories', 'create_unit_categories', 'edit_unit_categories', 'delete_unit_categories'];
+        foreach ($permissions as $perm) {
+            Permission::create(['name' => $perm, 'guard_name' => 'web']);
+        }
 
         $this->user = User::factory()->create([
             'active_modules' => ['inventory'],
         ]);
+        $this->user->givePermissionTo($permissions);
     }
 
     // ── Auth ──────────────────────────────────────────────────────────────────
@@ -32,6 +40,24 @@ class UnitCategoryTest extends TestCase
     public function test_unauthenticated_request_is_rejected(): void
     {
         $this->getJson('/api/v1/unit-categories')->assertUnauthorized();
+    }
+
+    // ── Permissions ───────────────────────────────────────────────────────────
+
+    public function test_each_action_needs_its_own_permission(): void
+    {
+        $record     = UnitCategory::factory()->create();
+        $restricted = User::factory()->create(['active_modules' => ['inventory']]);
+
+        $this->actingAs($restricted)->getJson('/api/v1/unit-categories')->assertForbidden();
+
+        // Being able to view must not open the other actions.
+        $restricted->givePermissionTo('view_unit_categories');
+
+        $this->actingAs($restricted)->getJson('/api/v1/unit-categories')->assertOk();
+        $this->actingAs($restricted)->postJson('/api/v1/unit-categories', ['name' => 'Weight'])->assertForbidden();
+        $this->actingAs($restricted)->putJson("/api/v1/unit-categories/{$record->id}", ['name' => 'Weight'])->assertForbidden();
+        $this->actingAs($restricted)->deleteJson("/api/v1/unit-categories/{$record->id}")->assertForbidden();
     }
 
     // ── Index ─────────────────────────────────────────────────────────────────

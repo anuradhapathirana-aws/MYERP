@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Inventory\Enums\UnitPosition;
 use Modules\Inventory\Models\UnitCategory;
 use Modules\Inventory\Models\UnitType;
+use Spatie\Permission\Models\Permission;
 use Tests\TestCase;
 
 class UnitTypeTest extends TestCase
@@ -24,10 +25,17 @@ class UnitTypeTest extends TestCase
         parent::setUp();
 
         app(SettingsService::class)->set('module.inventory', true);
+        app()[\Spatie\Permission\PermissionRegistrar::class]->forgetCachedPermissions();
+
+        $permissions = ['view_unit_types', 'create_unit_types', 'edit_unit_types', 'delete_unit_types'];
+        foreach ($permissions as $perm) {
+            Permission::create(['name' => $perm, 'guard_name' => 'web']);
+        }
 
         $this->user = User::factory()->create([
             'active_modules' => ['inventory'],
         ]);
+        $this->user->givePermissionTo($permissions);
 
         $this->category = UnitCategory::factory()->create(['name' => 'Weight']);
     }
@@ -48,6 +56,24 @@ class UnitTypeTest extends TestCase
     public function test_unauthenticated_request_is_rejected(): void
     {
         $this->getJson('/api/v1/unit-types')->assertUnauthorized();
+    }
+
+    // ── Permissions ───────────────────────────────────────────────────────────
+
+    public function test_each_action_needs_its_own_permission(): void
+    {
+        $record     = UnitType::factory()->create();
+        $restricted = User::factory()->create(['active_modules' => ['inventory']]);
+
+        $this->actingAs($restricted)->getJson('/api/v1/unit-types')->assertForbidden();
+
+        // Being able to view must not open the other actions.
+        $restricted->givePermissionTo('view_unit_types');
+
+        $this->actingAs($restricted)->getJson('/api/v1/unit-types')->assertOk();
+        $this->actingAs($restricted)->postJson('/api/v1/unit-types', $this->validPayload())->assertForbidden();
+        $this->actingAs($restricted)->putJson("/api/v1/unit-types/{$record->id}", $this->validPayload())->assertForbidden();
+        $this->actingAs($restricted)->deleteJson("/api/v1/unit-types/{$record->id}")->assertForbidden();
     }
 
     // ── Index ─────────────────────────────────────────────────────────────────

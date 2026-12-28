@@ -553,6 +553,53 @@ class SalesOrderTest extends TestCase
             ->assertJsonPath('data.pieces.0.grn_unit_price', 150);
     }
 
+    public function test_rolls_carry_their_store_so_the_form_can_tell_which_ones_stay(): void
+    {
+        $product = Product::factory()->create();
+        $seed    = $this->makeGrnWithPieces($product, [10.0]);
+        $code    = $seed['pieces'][0]->piece_code;
+        $from    = $this->sellFrom();
+
+        $this->actingAs($this->user)
+            ->getJson("/api/v1/sales-orders/available-pieces/{$product->id}")
+            ->assertOk()
+            ->assertJsonPath('data.pieces.0.store_id', $from['store_id'])
+            ->assertJsonPath('data.pieces.0.location_id', $from['location_id']);
+
+        $this->actingAs($this->user)
+            ->getJson("/api/v1/sales-orders/scan-piece/{$code}")
+            ->assertOk()
+            ->assertJsonPath('data.piece.store_id', $from['store_id'])
+            ->assertJsonPath('data.piece.location_id', $from['location_id']);
+    }
+
+    public function test_draft_saved_without_a_store_keeps_its_rolls_when_the_store_is_chosen(): void
+    {
+        $product = Product::factory()->create();
+        $code    = $this->makeGrnWithPieces($product, [10.0])['pieces'][0]->piece_code;
+        $payload = $this->validPayload([
+            'items' => [['product_id' => $product->id, 'unit_price' => 300, 'piece_codes' => [$code]]],
+        ]);
+
+        $soId = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $payload)->assertCreated()->json('data.id');
+        // As drafts were saved before orders had a store
+        SalesOrder::whereKey($soId)->update(['store_id' => null, 'location_id' => null]);
+
+        $from = $this->sellFrom();
+        $this->actingAs($this->user)
+            ->getJson("/api/v1/sales-orders/{$soId}")
+            ->assertOk()
+            ->assertJsonPath('data.store_id', null)
+            ->assertJsonPath('data.items.0.pieces.0.store_id', $from['store_id'])
+            ->assertJsonPath('data.items.0.pieces.0.location_id', $from['location_id']);
+
+        $this->actingAs($this->user)->putJson("/api/v1/sales-orders/{$soId}", $payload)->assertOk();
+
+        $saved = SalesOrder::with('pieces')->findOrFail($soId);
+        $this->assertSame($from['store_id'], (int) $saved->store_id);
+        $this->assertSame([$code], $saved->pieces->pluck('piece_code')->all());
+    }
+
     public function test_available_pieces_requires_permission(): void
     {
         $restricted = User::factory()->create(['active_modules' => ['inventory']]);

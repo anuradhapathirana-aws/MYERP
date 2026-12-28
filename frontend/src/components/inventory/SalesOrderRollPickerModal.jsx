@@ -126,6 +126,8 @@ export default function SalesOrderRollPickerModal({
       price_source:   p.price_source ?? null,
       attribute_id:   p.attribute_id ?? null,
       color:          p.color ?? '',
+      store_id:       p.store_id ?? null,
+      location_id:    p.location_id ?? null,
     })))
   }
 

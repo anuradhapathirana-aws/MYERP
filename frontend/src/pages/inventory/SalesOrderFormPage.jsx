@@ -774,6 +774,8 @@ export default function SalesOrderFormPage() {
           cost_floor:     p.cost_floor ?? null,
           attribute_id:   it.attribute_id ?? null,
           color:          it.attribute?.name ?? '',
+          store_id:       p.store_id ?? null,
+          location_id:    p.location_id ?? null,
         })),
         expanded:     false,
       }))
@@ -835,17 +837,22 @@ export default function SalesOrderFormPage() {
   }
 
   /* ── Changing the store the order sells from ────────────────────
-   * Rolls picked from the old store cannot ship from the new one, so they are taken
-   * off (after asking), and every line's stock is re-read for the new store. */
+   * Rolls that are not in the new store cannot ship from it, so they are taken off
+   * (after asking); rolls already there stay, e.g. on an old draft saved without a
+   * store. Every line's stock is re-read for the new store. */
   const changeStore = async (patch) => {
     const nextLocation = patch.location_id !== undefined ? patch.location_id : locationId
     const nextStore    = patch.store_id !== undefined ? patch.store_id : storeId
-    const hasRolls     = items.some((r) => r.pieces.length > 0)
+    // While only the location is chosen, a roll needs to match just the location;
+    // picking the store then checks it fully.
+    const staysPut = (p) => (!nextLocation || String(p.location_id ?? '') === String(nextLocation))
+      && (!nextStore || String(p.store_id ?? '') === String(nextStore))
+    const leaving  = items.reduce((n, r) => n + r.pieces.filter((p) => !staysPut(p)).length, 0)
 
-    if (hasRolls) {
+    if (leaving > 0) {
       const ok = await confirmAction({
         title: 'Change store?',
-        message: 'Rolls already picked from the current store will be removed from this order.',
+        message: `${leaving} picked roll${leaving === 1 ? ' is' : 's are'} not in the store you chose and will be removed from this order.`,
         confirmText: 'Yes, Change',
         confirmColor: '#d97706',
         icon: 'warning',
@@ -857,9 +864,13 @@ export default function SalesOrderFormPage() {
     setErrors((er) => ({ ...er, location_id: undefined, store_id: undefined }))
 
     const scope = nextStore && nextLocation ? { storeId: nextStore, locationId: nextLocation } : {}
-    setItems((prev) => prev.map((r) => r.pieces.length > 0
-      ? { ...r, pieces: [], quantity: '', available_count: null, available_weight: 0 }
-      : { ...r, available_stock: null, colour_stock: null }))
+    setItems((prev) => prev.map((r) => {
+      if (r.pieces.length === 0) return { ...r, available_stock: null, colour_stock: null }
+      const kept = r.pieces.filter(staysPut)
+      // Nothing removed: the line keeps its quantity too, which may be less than the rolls hold
+      if (kept.length === r.pieces.length) return r
+      return fillQuantityFromRolls({ ...r, pieces: kept, available_count: null, available_weight: 0 })
+    }))
 
     if (!scope.storeId) return
     items.filter((r) => r.product_id).forEach((r) => {
@@ -894,6 +905,8 @@ export default function SalesOrderFormPage() {
       price_source:   scan.price_source ?? null,
       attribute_id:   scan.piece.attribute_id ?? null,
       color:          scan.piece.color ?? '',
+      store_id:       scan.piece.store_id ?? null,
+      location_id:    scan.piece.location_id ?? null,
     }
     setItems((prev) => {
       // One line per product + colour + SELLING price — a roll whose shipment
@@ -1338,6 +1351,8 @@ export default function SalesOrderFormPage() {
         price_source:   p.price_source ?? null,
         attribute_id:   p.attribute_id ?? null,
         color:          p.color ?? '',
+        store_id:       p.store_id ?? null,
+        location_id:    p.location_id ?? null,
       })))
 
       // Sell exactly the quoted quantity (the last roll is cut at dispatch); a split

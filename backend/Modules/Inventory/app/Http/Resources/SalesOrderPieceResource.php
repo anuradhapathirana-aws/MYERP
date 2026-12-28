@@ -26,6 +26,9 @@ class SalesOrderPieceResource extends JsonResource
             // before it was recorded fall back to the GRN cost.
             'cost_floor'     => (float) ($this->cost_floor ?? $this->grn_unit_price),
             'roll_no'        => $this->whenLoaded('piece', fn () => $this->piece?->roll_no),
+            // Where the roll is now, so changing the order's store keeps rolls already there.
+            'store_id'       => $this->whenLoaded('piece', fn () => $this->piece?->store_id),
+            'location_id'    => $this->whenLoaded('piece', fn () => $this->piece?->location_id),
             'delivered'      => $this->whenLoaded('piece', fn () => $this->piece?->status === \Modules\Inventory\Models\GrnItemPiece::STATUS_DELIVERED),
         ];
     }

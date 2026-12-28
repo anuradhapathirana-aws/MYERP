@@ -21,9 +21,17 @@ export const updateDeliveryOrderStatus = (id, status) =>
 export const getNextDoNo = () =>
   api.get('/api/v1/delivery-orders/next-do-no').then((r) => r.data.data)
 
-/** "Recall SO" — the undelivered remainder of a confirmed sales order */
-export const getDoSourceSalesOrder = (soId) =>
-  api.get(`/api/v1/delivery-orders/from-so/${soId}`).then((r) => r.data.data)
+/**
+ * "Recall SO" — the undelivered remainder of a confirmed sales order. With a
+ * ship-from store, each typed-quantity line carries that store's stock (store_stock).
+ */
+export const getDoSourceSalesOrder = (soId, { storeId = null, locationId = null } = {}) =>
+  api.get(`/api/v1/delivery-orders/from-so/${soId}`, {
+    params: {
+      ...(storeId ? { store_id: storeId } : {}),
+      ...(locationId ? { location_id: locationId } : {}),
+    },
+  }).then((r) => r.data.data)
 
 /** Download DO as PDF — returns a Blob */
 export const downloadDoPdf = (id) =>

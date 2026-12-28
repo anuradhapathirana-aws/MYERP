@@ -12,6 +12,7 @@ use Modules\Inventory\Models\Product;
 use Modules\Inventory\Models\ProductVariant;
 use Modules\Inventory\Services\CostingService;
 use Tests\Feature\Inventory\Concerns\VariantFixtures;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 /**
@@ -21,6 +22,7 @@ use Tests\TestCase;
 class VariantReportsTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
     use VariantFixtures;
 
     private Product $product;
@@ -144,7 +146,7 @@ class VariantReportsTest extends TestCase
 
     public function test_sales_by_item_summary_shows_the_variant_label(): void
     {
-        $soId = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        $soId = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->sellFrom() + [
             'order_date' => '2026-10-18', 'customer_id' => $this->customer->id, 'sales_person_id' => $this->user->id,
             'status' => 'confirmed',
             'items' => [['product_id' => $this->product->id, 'variant_id' => $this->redL->id, 'unit_id' => $this->product->base_unit_type_id, 'quantity' => 3, 'unit_price' => 1500]],

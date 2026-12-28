@@ -16,6 +16,7 @@ use Modules\Inventory\Models\SalesOrder;
 use Modules\Inventory\Services\PurchaseLinePricer;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 /**
@@ -25,6 +26,7 @@ use Tests\TestCase;
 class AmountRoundingTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
 
     private User $user;
     private CustomerMaster $customer;
@@ -62,12 +64,12 @@ class AmountRoundingTest extends TestCase
         $items = [];
         foreach ($lines as $line) {
             $product = Product::factory()->create();
-            ProductLocationStore::create(['product_id' => $product->id, 'current_stock' => 100000]);
+            ProductLocationStore::create($this->sellFrom() + ['product_id' => $product->id, 'current_stock' => 100000]);
             // VAT-free: these tests are about rounding; the SO total would otherwise add VAT
             $items[] = ['product_id' => $product->id, 'discount' => 0, 'tax' => 0, 'vat_pct' => 0, ...$line];
         }
 
-        $id = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', [
+        $id = $this->actingAs($this->user)->postJson('/api/v1/sales-orders', $this->sellFrom() + [
             'order_date'       => '2026-11-22',
             'customer_id'      => $this->customer->id,
             'customer_type'    => 'Retail',

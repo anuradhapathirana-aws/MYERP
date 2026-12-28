@@ -66,6 +66,7 @@ class PermissionController extends Controller
                 'supplier_returns'      => ['label' => 'Supplier Returns',       'actions' => ['view', 'create', 'edit', 'delete', 'confirm']],
                 'costings'              => ['label' => 'Costings',              'actions' => ['view', 'create', 'edit', 'delete', 'confirm']],
                 'stock_reconciliations' => ['label' => 'Stock Reconciliations', 'actions' => ['view', 'create', 'edit', 'delete', 'approve']],
+                'stock_transfers'       => ['label' => 'Transfer of Goods',     'actions' => ['view', 'create', 'edit', 'delete', 'dispatch', 'receive']],
                 'costing_expense_types' => ['label' => 'Costing Expense Types', 'actions' => ['manage']],
                 'proforma_invoices'     => ['label' => 'Proforma Invoices',     'actions' => ['view', 'create', 'edit', 'delete']],
                 'sales_orders'          => ['label' => 'Sales Orders',         'actions' => ['view', 'create', 'edit', 'delete']],

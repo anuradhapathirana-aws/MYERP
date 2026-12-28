@@ -229,25 +229,43 @@ class ProductService
                 'location_id' => !empty($row['location_id']) ? (int) $row['location_id'] : null,
                 'store_id'    => !empty($row['store_id'])    ? (int) $row['store_id']    : null,
             ])
+            // The same location + store listed twice is one balance row, not two
+            // (the table has a unique index on product + store + location).
+            ->unique(fn($r) => "{$r['location_id']}:{$r['store_id']}")
             ->values();
 
         $incomingKeys = $incoming
             ->map(fn($r) => "{$r['location_id']}:{$r['store_id']}")
             ->all();
 
-        $existing     = $product->locationStores()->get(['location_id', 'store_id']);
+        // Locked: a GRN / DO / transfer confirming at the same moment must not change a
+        // balance between the stock check below and the delete.
+        $existing     = $product->locationStores()->with('store:id,store_name')->orderBy('id')->lockForUpdate()->get();
         $existingKeys = $existing
             ->map(fn($r) => "{$r->location_id}:{$r->store_id}")
             ->all();
 
-        // Delete only rows removed from the list — preserves current_stock on kept rows
-        foreach ($existing as $row) {
-            if (!in_array("{$row->location_id}:{$row->store_id}", $incomingKeys, true)) {
-                $product->locationStores()
-                    ->where('location_id', $row->location_id)
-                    ->where('store_id',    $row->store_id)
-                    ->delete();
-            }
+        // These rows are the stock balances SO / DO / transfers read, not just a list of
+        // assigned stores. Only an EMPTY position may be removed (any later stock movement
+        // re-creates it); deleting one that holds stock would silently wipe that stock
+        // while the ledger still shows it.
+        $removed = $existing->reject(fn($r) => in_array("{$r->location_id}:{$r->store_id}", $incomingKeys, true));
+
+        $stocked = $removed->first(fn($r) => abs((float) $r->current_stock) > 0.000001);
+        if ($stocked !== null) {
+            $product->loadMissing('baseUnit');
+            $unit = $product->baseUnit?->symbol ?? $product->baseUnit?->name ?? '';
+
+            abort(422, sprintf(
+                'Store %s still holds %s %s of this product, so it cannot be removed from Location & Store. Move or adjust that stock first.',
+                $stocked->store?->store_name ?? '(no store)',
+                rtrim(rtrim(number_format((float) $stocked->current_stock, 4, '.', ''), '0'), '.'),
+                $unit,
+            ));
+        }
+
+        if ($removed->isNotEmpty()) {
+            ProductLocationStore::whereIn('id', $removed->pluck('id'))->delete();
         }
 
         // Insert only genuinely new pairs with current_stock = 0

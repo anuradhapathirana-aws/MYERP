@@ -11,10 +11,10 @@ import { showError, showSuccess } from '../../utils/alerts'
 // its resources actually use.
 // Every action the backend can send must be listed here, or its checkbox
 // never renders (void / post / reverse were once missing).
-const ACTION_ORDER = ['view', 'create', 'edit', 'delete', 'approve', 'confirm', 'post', 'reverse', 'void', 'manage']
+const ACTION_ORDER = ['view', 'create', 'edit', 'delete', 'approve', 'confirm', 'dispatch', 'receive', 'post', 'reverse', 'void', 'manage']
 const ACTION_LABELS = {
   view: 'View', create: 'Create', edit: 'Edit', delete: 'Delete',
-  approve: 'Approve', confirm: 'Confirm', post: 'Post', reverse: 'Reverse',
+  approve: 'Approve', confirm: 'Confirm', dispatch: 'Dispatch', receive: 'Receive', post: 'Post', reverse: 'Reverse',
   void: 'Void', manage: 'Manage',
 }
 

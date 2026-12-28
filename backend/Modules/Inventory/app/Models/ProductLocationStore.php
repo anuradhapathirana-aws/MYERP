@@ -28,6 +28,44 @@ class ProductLocationStore extends Model
         'current_stock' => 'decimal:6',
     ];
 
+    /**
+     * The balance row for one stock position, LOCKED for update and created at
+     * zero when missing. Used by Transfer of Goods. Must be called inside a DB
+     * transaction.
+     *
+     * The row is created with INSERT IGNORE against the unique
+     * (product_id, store_id, location_id) index, then re-read under the lock: two
+     * transactions creating the same new position at once end up on ONE row
+     * instead of each adding stock to its own duplicate.
+     */
+    public static function lockPosition(int $productId, ?int $storeId, ?int $locationId): self
+    {
+        $find = fn () => static::query()
+            ->where('product_id', $productId)
+            ->when($storeId === null, fn ($q) => $q->whereNull('store_id'), fn ($q) => $q->where('store_id', $storeId))
+            ->when($locationId === null, fn ($q) => $q->whereNull('location_id'), fn ($q) => $q->where('location_id', $locationId))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->first();
+
+        $row = $find();
+        if ($row !== null) {
+            return $row;
+        }
+
+        $now = now();
+        static::query()->insertOrIgnore([
+            'product_id'    => $productId,
+            'store_id'      => $storeId,
+            'location_id'   => $locationId,
+            'current_stock' => 0,
+            'created_at'    => $now,
+            'updated_at'    => $now,
+        ]);
+
+        return $find();
+    }
+
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class, 'product_id');

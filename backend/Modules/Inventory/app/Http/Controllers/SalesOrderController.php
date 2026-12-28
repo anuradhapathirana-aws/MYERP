@@ -20,7 +20,7 @@ class SalesOrderController extends Controller
     public function __construct(private readonly SalesOrderService $service)
     {
         $this->middleware('permission:view_sales_orders')->only(['index', 'show']);
-        $this->middleware('permission:create_sales_orders')->only(['store', 'nextSoNo']);
+        $this->middleware('permission:create_sales_orders')->only(['store', 'nextSoNo', 'myDefaultStore']);
         $this->middleware('permission:create_sales_orders|edit_sales_orders')
             ->only(['scanPiece', 'productPrice', 'orderSources', 'availablePieces']);
         $this->middleware('permission:edit_sales_orders')->only(['update', 'updateStatus']);
@@ -87,6 +87,12 @@ class SalesOrderController extends Controller
         return response()->json(['data' => $this->service->nextSoNo()]);
     }
 
+    /** GET /sales-orders/my-default-store — the location + store this user sells from most */
+    public function myDefaultStore(Request $request): JsonResponse
+    {
+        return response()->json(['data' => $this->service->defaultStoreFor((int) $request->user()->id)]);
+    }
+
     /** GET /sales-orders/order-sources — order source options for the form */
     public function orderSources(): JsonResponse
     {
@@ -94,15 +100,23 @@ class SalesOrderController extends Controller
     }
 
     /** GET /sales-orders/scan-piece/{pieceCode} — resolve a scanned piece QR */
-    public function scanPiece(string $pieceCode): JsonResponse
+    public function scanPiece(Request $request, string $pieceCode): JsonResponse
     {
-        return response()->json(['data' => $this->service->scanPiece($pieceCode)]);
+        return response()->json(['data' => $this->service->scanPiece(
+            $pieceCode,
+            $request->filled('store_id') ? $request->integer('store_id') : null,
+            $request->filled('location_id') ? $request->integer('location_id') : null,
+        )]);
     }
 
-    /** GET /sales-orders/available-pieces/{productId} — in-stock rolls for the roll picker */
-    public function availablePieces(int $productId): JsonResponse
+    /** GET /sales-orders/available-pieces/{productId}?store_id=&location_id= — in-stock rolls for the roll picker */
+    public function availablePieces(Request $request, int $productId): JsonResponse
     {
-        return response()->json(['data' => $this->service->availablePieces($productId)]);
+        return response()->json(['data' => $this->service->availablePieces(
+            $productId,
+            $request->filled('store_id') ? $request->integer('store_id') : null,
+            $request->filled('location_id') ? $request->integer('location_id') : null,
+        )]);
     }
 
     /**

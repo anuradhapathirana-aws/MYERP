@@ -20,14 +20,19 @@ class StockController extends Controller
     public function productStock(Request $request): JsonResponse
     {
         $request->validate([
-            'product_id' => ['required', 'integer', 'exists:inv_products,id'],
-            'store_id'   => ['nullable', 'integer', 'exists:inv_stores,id'],
+            'product_id'  => ['required', 'integer', 'exists:inv_products,id'],
+            'store_id'    => ['nullable', 'integer', 'exists:inv_stores,id'],
+            'location_id' => ['nullable', 'integer', 'exists:inv_locations,id'],
         ]);
 
         $query = ProductLocationStore::where('product_id', $request->integer('product_id'));
 
         if ($request->filled('store_id')) {
             $query->where('store_id', $request->integer('store_id'));
+        }
+
+        if ($request->filled('location_id')) {
+            $query->where('location_id', $request->integer('location_id'));
         }
 
         $rows = $query->get(['store_id', 'location_id', 'current_stock']);

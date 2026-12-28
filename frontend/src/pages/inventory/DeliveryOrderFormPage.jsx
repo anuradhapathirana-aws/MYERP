@@ -211,9 +211,10 @@ export default function DeliveryOrderFormPage() {
   // making the user pick — they can still change it when there are more.
   const locationId = form.location_id || (locations.length === 1 ? String(locations[0].id) : '')
 
+  // A store with no location of its own may serve any location.
   const filteredStores = useMemo(
     () => locationId
-      ? stores.filter((s) => String(s.location_id) === String(locationId))
+      ? stores.filter((s) => s.location_id == null || String(s.location_id) === String(locationId))
       : stores,
     [stores, locationId],
   )
@@ -235,9 +236,30 @@ export default function DeliveryOrderFormPage() {
     retry:    false,
   })
 
+  // Typed-quantity lines: the ship-from store's stock, per SO line (line UOM).
+  const { data: storeStockSource } = useQuery({
+    queryKey: ['do-from-so-store-stock', soId, storeId, locationId],
+    queryFn:  () => getDoSourceSalesOrder(soId, { storeId, locationId }),
+    enabled:  Boolean(soId && storeId && locationId),
+    retry:    false,
+    staleTime: 0,
+  })
+  const storeStock = useMemo(() => {
+    const map = {}
+    for (const item of storeStockSource?.items ?? []) map[item.so_item_id] = item.store_stock
+    return map
+  }, [storeStockSource])
+
   useEffect(() => {
     if (!soSource || isEdit) return
-    setForm((f) => ({ ...f, delivery_address: f.delivery_address || soSource.sales_order.delivery_address || '' }))
+    // Ship from the sales order's store unless the user has already chosen one.
+    const so = soSource.sales_order
+    setForm((f) => ({
+      ...f,
+      delivery_address: f.delivery_address || so.delivery_address || '',
+      location_id: f.location_id || (so.location_id != null ? String(so.location_id) : ''),
+      store_id:    f.location_id || f.store_id ? f.store_id : (so.store_id != null ? String(so.store_id) : ''),
+    }))
     // Typed-quantity lines (finished goods, …) start at their full undelivered
     // remainder, less what other draft DOs already claim. Roll lines stay unpicked.
     const prefill = {}
@@ -429,6 +451,18 @@ export default function DeliveryOrderFormPage() {
     else if (hasManualQty && !storeId)
       clientErrors.store_id = ['Select the store these quantities ship from.']
 
+    // A typed quantity cannot exceed what the ship-from store holds (re-checked on confirm).
+    const shortLine = linesWithAvailability.find((line) => {
+      if (line.is_scanned) return false
+      const qty   = parseFloat(getSel(line.so_item_id).quantity) || 0
+      const stock = storeStock[line.so_item_id]
+      return qty > 0 && stock != null && qty > Number(stock) + 0.0001
+    })
+    if (shortLine && !clientErrors.items) {
+      const uom = shortLine.unit?.symbol ?? shortLine.unit?.name ?? ''
+      clientErrors.items = [`${shortLine.product?.name}: only ${fmt(Math.max(Number(storeStock[shortLine.so_item_id]), 0))} ${uom} in the ship-from store.`]
+    }
+
     if (Object.keys(clientErrors).length) {
       setErrors(clientErrors)
       // Missing ship-from: drop the user straight into that dropdown.
@@ -594,10 +628,11 @@ export default function DeliveryOrderFormPage() {
                 <label className={LABEL_CLS}>Remarks</label>
                 <input className={INPUT_CLS} placeholder="Notes…" value={form.remarks} onChange={setField('remarks')} />
               </div>
-              {hasManualQty && (
-                <>
+              {/* Always visible: pre-filled from the sales order. Rolls always leave the
+                  store they sit in; typed quantities ship from here. */}
+              <>
                   <div>
-                    <label className={LABEL_CLS}>Ship-From Location <span className="text-red-500 normal-case font-bold">*</span></label>
+                    <label className={LABEL_CLS}>Ship-From Location {hasManualQty && <span className="text-red-500 normal-case font-bold">*</span>}</label>
                     <select
                       ref={locationRef}
                       className={err('location_id') ? SELECT_ERR_CLS : SELECT_CLS}
@@ -613,7 +648,7 @@ export default function DeliveryOrderFormPage() {
                     {err('location_id') && <p className={ERR_CLS}>{err('location_id')}</p>}
                   </div>
                   <div>
-                    <label className={LABEL_CLS}>Ship-From Store <span className="text-red-500 normal-case font-bold">*</span></label>
+                    <label className={LABEL_CLS}>Ship-From Store {hasManualQty && <span className="text-red-500 normal-case font-bold">*</span>}</label>
                     <select
                       ref={storeRef}
                       className={err('store_id') ? SELECT_ERR_CLS : SELECT_CLS}
@@ -628,8 +663,7 @@ export default function DeliveryOrderFormPage() {
                     </select>
                     {err('store_id') && <p className={ERR_CLS}>{err('store_id')}</p>}
                   </div>
-                </>
-              )}
+              </>
             </div>
           </div>
         </div>
@@ -770,6 +804,19 @@ export default function DeliveryOrderFormPage() {
                           <span className="text-[10px] text-slate-400">
                             of {fmt(line.remaining)} {lineUom} remaining
                           </span>
+                          {storeStock[line.so_item_id] != null && (() => {
+                            const stock = Number(storeStock[line.so_item_id])
+                            const want  = parseFloat(sel.quantity) || 0
+                            const short = want > stock + 0.0001
+                            return (
+                              <span
+                                className={`rounded px-1.5 py-px text-[10px] font-semibold ${short ? 'bg-red-100 text-red-700' : stock > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}
+                                title="Stock of this item in the ship-from store"
+                              >
+                                In store: {fmt(Math.max(stock, 0))} {lineUom}
+                              </span>
+                            )
+                          })()}
                         </div>
                       )
                     )}

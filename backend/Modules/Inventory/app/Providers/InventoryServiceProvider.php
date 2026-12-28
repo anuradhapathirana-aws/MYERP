@@ -15,6 +15,7 @@ use Modules\Inventory\Support\InventoryDocumentLocations;
 use Modules\Inventory\Support\InventoryStockValuation;
 use Modules\Inventory\Console\Commands\NetPricingReport;
 use Modules\Inventory\Console\Commands\RecalculateStockBalances;
+use Modules\Inventory\Console\Commands\RepairGrnLineStock;
 use Modules\Inventory\Console\Commands\VerifyVariantBackfill;
 use Modules\Inventory\Console\Commands\WarmPieceQrCodes;
 use Modules\Inventory\Services\ChequeReturnService;
@@ -31,6 +32,7 @@ class InventoryServiceProvider extends ModuleServiceProvider
     protected array $commands = [
         NetPricingReport::class,
         RecalculateStockBalances::class,
+        RepairGrnLineStock::class,
         VerifyVariantBackfill::class,
         WarmPieceQrCodes::class,
     ];

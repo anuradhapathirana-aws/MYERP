@@ -33,6 +33,7 @@ export default function SalesOrderDetail() {
         <KV k="Customer" v={so.customer?.name} />
         <KV k="Order Date" v={so.order_date} />
         <KV k="Sales Person" v={so.sales_person?.name} />
+        <KV k="Sell From" v={[so.store?.name, so.location?.name].filter(Boolean).join(' · ')} />
         <KV k="Delivery Address" v={so.delivery_address} />
         <KV k="Remarks" v={so.remarks} />
         <KV k="Grand Total" v={fmtRs(so.grand_total)} />

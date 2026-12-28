@@ -21,6 +21,7 @@ use Modules\Inventory\Models\UnitCategory;
 use Modules\Inventory\Models\UnitConversion;
 use Modules\Inventory\Models\UnitType;
 use Spatie\Permission\Models\Permission;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 /**
@@ -32,6 +33,7 @@ use Tests\TestCase;
 class PartialRollSaleTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
 
     /** 1 m = 1.09361 yd (and back), the rate a user would enter in Unit Conversions. */
     private const YARDS_PER_METRE = 1.09361;
@@ -188,7 +190,7 @@ class PartialRollSaleTest extends TestCase
         }
 
         $response = $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', $this->sellFrom() + [
                 'order_date'      => '2026-07-09',
                 'customer_id'     => $this->customer->id,
                 'sales_person_id' => $this->user->id,
@@ -511,7 +513,7 @@ class PartialRollSaleTest extends TestCase
         ['product' => $product, 'rolls' => $rolls] = $this->productWithRolls([100.0]);
 
         $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', $this->sellFrom() + [
                 'order_date'      => '2026-07-09',
                 'customer_id'     => $this->customer->id,
                 'sales_person_id' => $this->user->id,
@@ -533,7 +535,7 @@ class PartialRollSaleTest extends TestCase
         ['product' => $product, 'rolls' => $rolls] = $this->productWithRolls([100.0, 100.0]);
 
         $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', $this->sellFrom() + [
                 'order_date'      => '2026-07-09',
                 'customer_id'     => $this->customer->id,
                 'sales_person_id' => $this->user->id,
@@ -560,7 +562,7 @@ class PartialRollSaleTest extends TestCase
         ['product' => $product, 'rolls' => $rolls] = $this->productWithRolls([100.0, 100.0]);
 
         $this->actingAs($this->user)
-            ->postJson('/api/v1/sales-orders', [
+            ->postJson('/api/v1/sales-orders', $this->sellFrom() + [
                 'order_date'      => '2026-07-09',
                 'customer_id'     => $this->customer->id,
                 'sales_person_id' => $this->user->id,

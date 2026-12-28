@@ -36,6 +36,7 @@ class ProductVariant extends Model
         'inv_supplier_return_items',
         'inv_costing_items',
         'inv_stock_reconciliations',
+        'inv_stock_transfer_items',
     ];
 
     protected $fillable = [

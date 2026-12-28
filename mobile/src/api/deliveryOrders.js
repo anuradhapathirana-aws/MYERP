@@ -10,12 +10,15 @@ export const getDeliveryOrder = (id) =>
 export const createDeliveryOrder = (data) =>
   api.post('/api/v1/delivery-orders', data).then((r) => r.data)
 
-/** "Recall SO" — undelivered remainder + still-available allocated rolls of a confirmed SO. */
-export const getDoSourceSalesOrder = (soId) =>
-  api.get(`/api/v1/delivery-orders/from-so/${soId}`).then((r) => r.data.data)
-
-export const getAllStores = () =>
-  api.get('/api/v1/stores/all').then((r) => r.data.data)
-
-export const getAllLocations = () =>
-  api.get('/api/v1/locations/all').then((r) => r.data.data)
+/**
+ * "Recall SO" — undelivered remainder + still-available allocated rolls of a confirmed SO.
+ * With a ship-from store, each typed-quantity line carries that store's stock (store_stock);
+ * without one the server uses the SO's own store.
+ */
+export const getDoSourceSalesOrder = (soId, { storeId = null, locationId = null } = {}) =>
+  api.get(`/api/v1/delivery-orders/from-so/${soId}`, {
+    params: {
+      ...(storeId ? { store_id: storeId } : {}),
+      ...(locationId ? { location_id: locationId } : {}),
+    },
+  }).then((r) => r.data.data)

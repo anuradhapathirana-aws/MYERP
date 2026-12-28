@@ -23,6 +23,7 @@ use Modules\Inventory\Models\SalesOrder;
 use Modules\Inventory\Models\StockTransaction;
 use Modules\Inventory\Services\ColourStockService;
 use Spatie\Permission\Models\Permission;
+use Tests\Feature\Inventory\Concerns\SellsFromStore;
 use Tests\TestCase;
 
 /**
@@ -32,6 +33,7 @@ use Tests\TestCase;
 class QuantityTrackedProductTest extends TestCase
 {
     use RefreshDatabase;
+    use SellsFromStore;
 
     private User $user;
     private CustomerMaster $customer;
@@ -180,7 +182,7 @@ class QuantityTrackedProductTest extends TestCase
 
     private function soPayload(Product $product, float $qty, ?Attribute $colour, float $price = 1500.0): array
     {
-        return [
+        return $this->sellFrom() + [
             'order_date'      => '2026-10-12',
             'customer_id'     => $this->customer->id,
             'sales_person_id' => $this->user->id,
@@ -417,7 +419,7 @@ class QuantityTrackedProductTest extends TestCase
 
     // ── Delivery Order: strict per-colour stock ───────────────────────────────
 
-    public function test_do_confirm_blocks_colour_shortfall_even_when_product_total_suffices(): void
+    public function test_so_blocks_colour_shortfall_even_when_product_total_suffices(): void
     {
         $red     = $this->colour('Red');
         $blue    = $this->colour('Blue');
@@ -427,14 +429,47 @@ class QuantityTrackedProductTest extends TestCase
             $this->grnLine($product, 30, $blue),
         ]);
 
-        // Product total 50 ≥ 25, but only 20 Red.
-        $so = $this->confirmedSo($product, 25, $red);
-
-        $this->deliver($so, 25)
+        // Product total 50 ≥ 25, but the store holds only 20 Red.
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/sales-orders', $this->soPayload($product, 25, $red))
             ->assertStatus(422)
-            ->assertJsonFragment(['message' => 'Insufficient stock for ' . $product->name . ' (Red): available 20.0000 tu, required 25.0000 tu.']);
+            ->assertJsonValidationErrors('items.0.attribute_id');
+    }
 
-        $this->assertSame(0, StockTransaction::where('reference_type', 'sales_delivery')->count());
+    public function test_do_confirm_blocks_colour_shortfall_even_when_product_total_suffices(): void
+    {
+        $red     = $this->colour('Red');
+        $blue    = $this->colour('Blue');
+        $product = $this->finishedGood($red, $blue);
+        $this->receive([
+            $this->grnLine($product, 25, $red),
+            $this->grnLine($product, 30, $blue),
+        ]);
+
+        // Ordered while 25 Red were there; 5 Red leave the store before the DO ships.
+        $so = $this->confirmedSo($product, 25, $red);
+        $this->deliver($so, 20)->assertOk();
+
+        $so2 = $this->confirmedSo($product, 5, $red);
+        StockTransaction::create([
+            'transaction_date' => now(), 'reference_type' => 'stock_adjustment', 'reference_id' => 1,
+            'product_id' => $product->id, 'attribute_id' => $red->id,
+            'store_id' => $this->storeId, 'location_id' => $this->locationId,
+            'qty_in' => 0, 'qty_out' => 5, 'unit_price' => 0,
+        ]);
+
+        // Product total still 30 (Blue), but no Red left: the DO cannot ship it.
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/delivery-orders', [
+                'so_id'         => $so2->id,
+                'delivery_date' => '2026-10-12',
+                'store_id'      => $this->storeId,
+                'location_id'   => $this->locationId,
+                'items'         => [['so_item_id' => $so2->items()->first()->id, 'quantity' => 5]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('message', fn (string $m) => str_starts_with($m, "Insufficient stock for {$product->name} (Red) in the ship-from store: available 0.0000"));
+        $this->assertSame(1, StockTransaction::where('reference_type', 'sales_delivery')->count());
     }
 
     public function test_do_confirm_ships_colour_and_decrements_its_balance(): void

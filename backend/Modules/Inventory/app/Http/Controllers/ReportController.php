@@ -19,6 +19,7 @@ use Modules\Inventory\Services\SalesByItemSummaryService;
 use Modules\Inventory\Services\SalesSummaryReportService;
 use Modules\Inventory\Services\StockMovementSummaryService;
 use Modules\Inventory\Services\SupplierWiseGrnDetailsService;
+use Modules\Inventory\Support\StockAverageCost;
 use Modules\Inventory\Support\VariantReportFilters;
 
 class ReportController extends Controller
@@ -266,22 +267,16 @@ class ReportController extends Controller
     {
         $perPage = 50;
 
-        // Weighted average cost per product (subquery runs once). Transfer of Goods
-        // rows only move stock between stores, so they are left out of the average.
-        $wacSubquery = DB::raw(
-            "(SELECT product_id,
-                     SUM(qty_in * unit_price) / NULLIF(SUM(qty_in), 0) AS avg_unit_cost
-              FROM inv_stock_transactions
-              WHERE qty_in > 0 AND reference_type <> 'stock_transfer'
-              GROUP BY product_id) AS wac"
-        );
+        // Average purchase cost per product. Returned goods count as stock on hand,
+        // but at this cost, never at the selling price their ledger row carries.
+        $wacSubquery = StockAverageCost::perProduct();
 
         $query = DB::table('inv_product_location_stores as pls')
             ->join('inv_products as p', 'p.id', '=', 'pls.product_id')
             ->join('inv_locations as l', 'l.id', '=', 'pls.location_id')
             ->join('inv_stores as s', 's.id', '=', 'pls.store_id')
             ->leftJoin('inv_categories as c', 'c.id', '=', 'p.category_id')
-            ->leftJoin($wacSubquery, 'wac.product_id', '=', 'p.id')
+            ->leftJoinSub($wacSubquery, 'wac', 'wac.product_id', '=', 'p.id')
             ->where('pls.current_stock', '>', 0)
             ->select([
                 'p.product_code',
@@ -327,7 +322,7 @@ class ReportController extends Controller
         // Grand total — re-run the same base filters without pagination
         $totalQuery = DB::table('inv_product_location_stores as pls')
             ->join('inv_products as p', 'p.id', '=', 'pls.product_id')
-            ->leftJoin($wacSubquery, 'wac.product_id', '=', 'p.id')
+            ->leftJoinSub($wacSubquery, 'wac', 'wac.product_id', '=', 'p.id')
             ->where('pls.current_stock', '>', 0);
 
         if ($request->filled('product_id')) {

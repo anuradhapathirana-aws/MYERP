@@ -85,19 +85,34 @@ class SalesReturnPostingTest extends TestCase
     // ── Invoice: VAT and SSCL taken out of the price ─────────────────────────
 
     /**
-     * A Non-Tax invoice adds no VAT, but its price already holds it. 11,800 at
-     * the default 18% is 10,000 of sales and 1,800 owed to the authority.
+     * The accountant's rule: a Non-Tax invoice is all sales, with no Output Tax,
+     * even though its price is the After Tax one.
      */
-    public function test_a_non_tax_invoice_splits_the_vat_inside_its_price(): void
+    public function test_a_non_tax_invoice_is_all_sales_with_no_output_tax(): void
     {
         $invoice = $this->draftInvoice('non_tax', [['unit_price' => 11800, 'tax' => 0, 'line_total' => 11800]], 11800);
 
         $this->issue($invoice);
 
         $this->assertSame(11800.0, $this->balance(AccountRole::AccountsReceivable));
-        $this->assertSame(-10000.0, $this->balance(AccountRole::SalesRevenue));
-        $this->assertSame(-1800.0, $this->balance(AccountRole::OutputTaxPayable));
-        $this->assertSame(18.0, (float) InvoiceItem::firstWhere('invoice_id', $invoice->id)->vat_inclusive_pct);
+        $this->assertSame(-11800.0, $this->balance(AccountRole::SalesRevenue));
+        $this->assertSame(0.0, $this->balance(AccountRole::OutputTaxPayable));
+        $this->assertNull(InvoiceItem::firstWhere('invoice_id', $invoice->id)->vat_inclusive_pct);
+    }
+
+    /** Stamps left by the earlier rule are cleared, except where a journal already used them. */
+    public function test_the_migration_clears_stamps_only_on_invoices_without_a_journal(): void
+    {
+        $lines    = [['unit_price' => 11800, 'tax' => 0, 'line_total' => 11800]];
+        $unposted = $this->draftInvoice('non_tax', $lines, 11800);
+        $posted   = $this->draftInvoice('non_tax', $lines, 11800);
+        $this->issue($posted);
+        InvoiceItem::whereIn('invoice_id', [$unposted->id, $posted->id])->update(['vat_inclusive_pct' => 18]);
+
+        (require base_path('Modules/Inventory/database/migrations/2026_12_29_000002_clear_inclusive_vat_on_non_tax_invoices.php'))->up();
+
+        $this->assertNull(InvoiceItem::firstWhere('invoice_id', $unposted->id)->vat_inclusive_pct);
+        $this->assertSame(18.0, (float) InvoiceItem::firstWhere('invoice_id', $posted->id)->vat_inclusive_pct);
     }
 
     /** A Tax invoice already shows its VAT on top; nothing is stamped as inclusive. */

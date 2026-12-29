@@ -61,14 +61,16 @@ function netSalesNote(d, compare) {
   return (
     <CalcNote
       title={`Net Sales · ${periodText(d.period)}`}
-      formula="Invoiced − Customer returns = Net Sales"
+      formula="Invoiced − Customer returns = Net Sales (before VAT)"
       lines={[
         { label: 'Invoiced', count: `${k.invoice_count} invoice${k.invoice_count === 1 ? '' : 's'}`, value: k.invoiced },
         { op: '−', label: 'Goods returned in this period', value: k.returns },
         { op: '=', label: 'Net Sales', value: k.net_sales },
       ]}
       points={[
-        'Invoiced = grand total (incl. tax & transport) of invoices dated in this period with status Issued, Paid or Returned.',
+        'Invoiced = invoices dated in this period with status Issued, Paid or Returned, including transport.',
+        'VAT (Tax invoices) and SSCL are taken out: they are owed to the tax office, not income. A Non Tax invoice has no Output Tax, so its full amount counts. Finance does the same.',
+        `Including VAT and SSCL, Net Sales is ${fmtMoney(k.net_sales_with_tax)}.`,
         'Draft and Cancelled invoices are not counted.',
         'Returns = confirmed Customer Returns dated in this period, even when the goods were sold in an earlier one.',
         `The % compares with the ${compare}.`,
@@ -109,12 +111,17 @@ function receivablesNote(d) {
         { op: '+', label: 'Past due date', value: d.overdue },
         { op: '+', label: 'No due date on invoice', value: agingAmount(d, 'no_due') },
         { op: '=', label: 'Total owed', count: `${d.documents} invoices · ${d.parties} customers`, value: d.total },
+        ...(d.unused_credits > 0 ? [
+          { op: '−', label: 'Unused customer credits', value: d.unused_credits },
+          { op: '=', label: 'After credits', value: d.total_after_credits },
+        ] : []),
       ]}
       points={[
         'Only Issued invoices with a balance left (Paid, Draft and Cancelled owe nothing).',
         'Received = confirmed receipts and discounts given; a returned (bounced) cheque is added back.',
         'An invoice without a due date is never counted as past due.',
         'Not limited to the selected period: this is everything still unpaid.',
+        ...(d.unused_credits > 0 ? ['Unused credits = open customer credit notes (advances, over-payments, returns of goods already paid for). They can be set off against a later receipt.'] : []),
       ]}
       source="Outstanding Summary report → Total Outstanding"
     />
@@ -187,11 +194,11 @@ function cashNote(d) {
 
 const PANEL_NOTES = {
   trend: (
-    <CalcNote title="Sales Trend" formula="Per month: Invoiced − Goods returned in that month"
+    <CalcNote title="Sales Trend" formula="Per month: Invoiced − Goods returned in that month (before VAT)"
       points={[
         'Each point is one calendar month, last 12 months, current month so far.',
         'Each month equals the Sales Summary report\'s Net Sale run for that month.',
-        'Collections (when shown) = money received on confirmed receipts that month.',
+        'Collections (when shown) = money received on confirmed receipts that month. It includes the VAT customers paid, so it can be higher than sales.',
         'Hover a month to see its exact amounts.',
       ]}
       source="Sales Summary report" />
@@ -206,22 +213,22 @@ const PANEL_NOTES = {
       source="Outstanding Summary report" />
   ),
   topProducts: (
-    <CalcNote title="Top Products" formula="Σ invoice line totals per product"
+    <CalcNote title="Top Products" formula="Σ Sold − Σ Returned per product (before VAT)"
       points={[
         'Invoices dated in the selected period (Issued, Paid, Returned).',
-        'All colours / variants of a product are added together; returns are not deducted here.',
+        'All colours / variants of a product are added together. Goods returned in the period are deducted, in value and quantity.',
         'Top 5 by value.',
       ]}
-      source="Sales by Item Summary report (add up the product's colour rows)" />
+      source="Net Sales card, split by product (the Sales by Item Summary report includes VAT and does not deduct returns)" />
   ),
   topCustomers: (
-    <CalcNote title="Top Customers" formula="Σ invoice grand totals per customer"
+    <CalcNote title="Top Customers" formula="Σ Invoiced − Σ Returned per customer (before VAT)"
       points={[
         'Invoices dated in the selected period (Issued, Paid, Returned) — paid or not.',
-        'Returns are not deducted here.',
+        'Goods returned in the period are deducted.',
         'Top 5 by value.',
       ]}
-      source="Invoices list filtered by customer and date (the Sales by Customer report shows Paid invoices only)" />
+      source="Net Sales card, split by customer" />
   ),
   collectionModes: (
     <CalcNote title="Collections by Method" formula="Σ receipt payment lines per payment method"
@@ -416,7 +423,16 @@ export default function DashboardPage() {
               <KpiCard icon={Users} tone="sky" label="Customers Owe Us" loading={receivables.isLoading} error={receivables.isError} onRetry={receivables.refetch}
                        value={receivables.data?.total} to="/inventory/reports/outstanding-summary"
                        note={receivables.data && receivablesNote(receivables.data)}
-                       footer={<CountNote data={receivables.data} doc="unpaid invoice" party="customer" />} />
+                       footer={(
+                         <span className="flex flex-col">
+                           <CountNote data={receivables.data} doc="unpaid invoice" party="customer" />
+                           {receivables.data?.unused_credits > 0 && (
+                             <span className="text-[10px] text-slate-500" title="After the customers' unused credit notes">
+                               After credits: <Money value={receivables.data.total_after_credits} className="font-semibold text-slate-700" />
+                             </span>
+                           )}
+                         </span>
+                       )} />
             )}
             {access.payables && (
               <KpiCard icon={Truck} tone="violet" label="We Owe Suppliers" loading={payables.isLoading} error={payables.isError} onRetry={payables.refetch}
@@ -478,13 +494,13 @@ export default function DashboardPage() {
             )}
 
             {access.sales && (
-              <Panel icon={ShoppingCart} title="Top Products" note={PANEL_NOTES.topProducts} subtitle={`Highest sales value · ${periodInfo.label}`} to="/inventory/reports/sales-by-item-summary">
+              <Panel icon={ShoppingCart} title="Top Products" note={PANEL_NOTES.topProducts} subtitle={`Highest net sales · ${periodInfo.label}`} to="/inventory/reports/sales-by-item-summary">
                 <Section q={sales}>{(d) => <BarList rows={d.top_products} color={SERIES[0]} note={(r) => `${r.code ?? ''} · Qty ${Number(r.quantity).toLocaleString()}`} />}</Section>
               </Panel>
             )}
 
             {access.sales && (
-              <Panel icon={Users} title="Top Customers" note={PANEL_NOTES.topCustomers} subtitle={`Highest invoiced value · ${periodInfo.label}`} to="/inventory/invoices" linkLabel="Invoices">
+              <Panel icon={Users} title="Top Customers" note={PANEL_NOTES.topCustomers} subtitle={`Highest net sales · ${periodInfo.label}`} to="/inventory/invoices" linkLabel="Invoices">
                 <Section q={sales}>{(d) => <BarList rows={d.top_customers} color={SERIES[2]} note={(r) => `${r.invoices} invoice${r.invoices === 1 ? '' : 's'}`} />}</Section>
               </Panel>
             )}

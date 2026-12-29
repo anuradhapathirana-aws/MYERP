@@ -15,8 +15,9 @@ namespace Modules\Inventory\Posting;
  *                 VAT = gross x t% = line_total x t / (100 - d + t)
  *                 (new, vat_on_net = true) VAT on the amount after discount:
  *                 line_total = net + net x t%,  VAT = line_total x t / (100 + t)
- *   Non-Tax line  VAT is inside the price at vat_inclusive_pct (p):
- *                 VAT = line_total x p / (100 + p)
+ *   Non-Tax line  no VAT; the whole amount is sales. Only lines already posted
+ *                 under the earlier rule still carry vat_inclusive_pct (p), so
+ *                 their returns reverse it: VAT = line_total x p / (100 + p)
  *   SSCL          inside the before-VAT price at sscl_pct (s), as the costing
  *                 builds it: SSCL = (line_total - VAT) x s / (100 + s)
  *

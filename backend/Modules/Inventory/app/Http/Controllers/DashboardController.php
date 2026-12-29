@@ -50,9 +50,9 @@ class DashboardController extends Controller
         ]);
     }
 
-    public function receivables(AgingDashboardService $service): JsonResponse
+    public function receivables(Request $request, AgingDashboardService $service): JsonResponse
     {
-        return response()->json(['data' => $service->receivables()]);
+        return response()->json(['data' => $service->receivables($request->user()->can('view_customer_credit_notes'))]);
     }
 
     public function payables(AgingDashboardService $service): JsonResponse

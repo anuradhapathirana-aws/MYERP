@@ -120,9 +120,9 @@ export default function SalesSummaryReport() {
             note="Invoices issued/paid in this period"
           />
           <StatTile
-            label="Net sale"
+            label="Net sale (before VAT)"
             value={<Money value={header.net_sale} />}
-            note="Invoiced less goods returned in this period, collected or not"
+            note="Invoiced less goods returned in this period, without VAT"
           />
           <StatTile
             label="Cash collected"

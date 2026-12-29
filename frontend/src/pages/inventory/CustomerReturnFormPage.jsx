@@ -264,7 +264,7 @@ export default function CustomerReturnFormPage() {
   const confirmMutation = useMutation({
     mutationFn: () => confirmCustomerReturn(id),
     onSuccess: () => {
-      showSuccess('Return confirmed. Stock received back and customer credited.')
+      showSuccess('Return confirmed and customer credited. Good items are back in stock.')
       queryClient.invalidateQueries({ queryKey: ['customer-return', id] })
       queryClient.invalidateQueries({ queryKey: ['customer-returns'] })
       queryClient.invalidateQueries({ queryKey: ['returnable-invoices'] })
@@ -321,7 +321,7 @@ export default function CustomerReturnFormPage() {
   const handleConfirm = async () => {
     const ok = await confirmAction({
       title: 'Confirm this return?',
-      message: 'The goods will be <strong>received back into stock</strong> and the customer credited — against the invoice balance first, any excess as a credit note. This cannot be undone.',
+      message: '<strong>Good</strong> items go back into stock; <strong>damaged</strong> items do not. The customer is credited for both, against the invoice balance first, any excess as a credit note. This cannot be undone.',
       confirmText: 'Yes, Confirm Return',
     })
     if (ok) confirmMutation.mutate()
@@ -637,12 +637,14 @@ function ReturnLineRows({ line, disabled, stores, headerStoreName, over, pieceOv
             value={l.condition}
             onChange={(e) => onPatch({ condition: e.target.value })}
             disabled={!l.selected}
+            title="Good: goes back into stock. Damaged: customer is credited, but it does not go back into stock."
           >
             {CONDITIONS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
+          {l.selected && l.condition === 'damaged' && <span className="text-[9px] leading-none text-red-600">Not added to stock</span>}
         </td>
         <td className="px-2 py-1">
-          <select className={CELL_INPUT_CLS} value={l.store_id} onChange={(e) => onPatch({ store_id: e.target.value })} disabled={!l.selected} title="Leave as header store, or send this item elsewhere (e.g. a Damaged store)">
+          <select className={CELL_INPUT_CLS} value={l.store_id} onChange={(e) => onPatch({ store_id: e.target.value })} disabled={!l.selected} title="Leave as header store, or send this item to another store">
             <option value="">{headerStoreName ? `Header (${headerStoreName})` : 'Header store'}</option>
             {stores.map((s) => <option key={s.id} value={s.id}>{s.store_name}</option>)}
           </select>

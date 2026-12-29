@@ -64,13 +64,13 @@ function netSalesNote(d, compare) {
       formula="Invoiced − Customer returns = Net Sales"
       lines={[
         { label: 'Invoiced', count: `${k.invoice_count} invoice${k.invoice_count === 1 ? '' : 's'}`, value: k.invoiced },
-        { op: '−', label: 'Returns on these invoices', value: k.returns },
+        { op: '−', label: 'Goods returned in this period', value: k.returns },
         { op: '=', label: 'Net Sales', value: k.net_sales },
       ]}
       points={[
         'Invoiced = grand total (incl. tax & transport) of invoices dated in this period with status Issued, Paid or Returned.',
         'Draft and Cancelled invoices are not counted.',
-        'Returns = confirmed Customer Returns against those same invoices, dated up to the end of the period. A return against an older invoice is deducted in that invoice\'s period, not this one.',
+        'Returns = confirmed Customer Returns dated in this period, even when the goods were sold in an earlier one.',
         `The % compares with the ${compare}.`,
       ]}
       source="Sales Summary report → Net Sale (same dates)"
@@ -154,7 +154,7 @@ function stockNote(d) {
       points={[
         'Quantity on hand = current stock in every store and location.',
         'Average cost = total GRN cost ÷ total GRN quantity, per product.',
-        'Goods returned by customers are counted in the quantity, at this average cost (not at their selling price).',
+        'Good items returned by customers are counted in the quantity, at this average cost (not at their selling price). Damaged returns are not counted.',
         d.alerts.tracked_count
           ? `Below the card: ${d.alerts.out_count} product(s) out of stock and ${d.alerts.low_count} low, out of ${d.alerts.tracked_count} with a reorder level.`
           : 'No product has a reorder level yet, so no low-stock alert can show. Set it on the product.',
@@ -187,7 +187,7 @@ function cashNote(d) {
 
 const PANEL_NOTES = {
   trend: (
-    <CalcNote title="Sales Trend" formula="Per month: Invoiced − Returns on that month's invoices"
+    <CalcNote title="Sales Trend" formula="Per month: Invoiced − Goods returned in that month"
       points={[
         'Each point is one calendar month, last 12 months, current month so far.',
         'Each month equals the Sales Summary report\'s Net Sale run for that month.',

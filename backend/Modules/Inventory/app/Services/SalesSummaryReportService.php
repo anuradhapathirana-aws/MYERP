@@ -99,15 +99,15 @@ class SalesSummaryReportService
             ->groupBy('a.reference_id')
             ->selectRaw('a.reference_id as invoice_id, SUM(a.receipt_amount + a.discount) as received');
 
-        // Customer returns against those invoices as at date_to: total_amount is the sale
-        // value that came back (it comes off Net Sale), applied_to_invoice the part that
-        // credited the unpaid balance (it comes off Uncollected) — see InvoiceBalanceService.
+        // Customer returns against those invoices as at date_to: applied_to_invoice is the
+        // part that credited the unpaid balance (it comes off Uncollected) — see
+        // InvoiceBalanceService. Net Sale takes returns by their own date, below.
         $returnedPerInvoice = DB::table('inv_customer_returns as cr')
             ->where('cr.status', CustomerReturnStatus::Confirmed->value)
             ->whereNull('cr.deleted_at')
             ->when($toDate, fn ($q) => $q->where('cr.return_date', '<=', $toDate))
             ->groupBy('cr.invoice_id')
-            ->selectRaw('cr.invoice_id, SUM(cr.total_amount) as returned_total, SUM(cr.applied_to_invoice) as returned_applied');
+            ->selectRaw('cr.invoice_id, SUM(cr.applied_to_invoice) as returned_applied');
 
         // Bill count, invoiced revenue and still-uncollected money for the period — all
         // three describe the same set of invoices, so one pass over it answers all of
@@ -134,10 +134,22 @@ class SalesSummaryReportService
             ->when($toDate, fn ($q) => $q->where('i.invoice_date', '<=', $toDate))
             ->selectRaw(
                 'COUNT(*) as bill_count,
-                 COALESCE(SUM(i.grand_total - COALESCE(rt.returned_total, 0)), 0) as net_sale,
+                 COALESCE(SUM(i.grand_total), 0) as invoiced,
                  COALESCE(SUM(GREATEST(i.grand_total - COALESCE(rc.received, 0) + COALESCE(bc.bounced, 0) - COALESCE(rt.returned_applied, 0), 0)), 0) as uncollected'
             )
             ->first();
+
+        // Goods that came back in the period, whenever they were sold: a return belongs to
+        // the period it happens in, so a closed month never changes afterwards.
+        $returnedInPeriod = (float) DB::table('inv_customer_returns as cr')
+            ->join('inv_invoices as i', 'i.id', '=', 'cr.invoice_id')
+            ->whereIn('i.status', [InvoiceStatus::Issued->value, InvoiceStatus::Paid->value, InvoiceStatus::Returned->value])
+            ->whereNull('i.deleted_at')
+            ->where('cr.status', CustomerReturnStatus::Confirmed->value)
+            ->whereNull('cr.deleted_at')
+            ->when($fromDate, fn ($q) => $q->where('cr.return_date', '>=', $fromDate))
+            ->when($toDate, fn ($q) => $q->where('cr.return_date', '<=', $toDate))
+            ->sum('cr.total_amount');
 
         $rows = [];
         $totals = ['cash' => 0.0, 'cheque' => 0.0, 'bank_deposit' => 0.0, 'cards' => 0.0, 'total_collected' => 0.0];
@@ -171,7 +183,7 @@ class SalesSummaryReportService
                 $dateTo,
                 $totals,
                 (int) $billStats->bill_count,
-                (float) $billStats->net_sale,
+                (float) $billStats->invoiced - $returnedInPeriod,
                 (float) $billStats->uncollected,
             ),
             'rows'    => $rows,

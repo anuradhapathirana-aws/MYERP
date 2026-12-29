@@ -497,23 +497,66 @@ class CustomerReturnTest extends TestCase
     public function test_manual_line_return_posts_stock_back_into_the_chosen_store(): void
     {
         $sale = $this->invoicedManualSale(10, 50);
-        [$damagedStore] = $this->makeStoreAndLocation();
+        [$otherStore] = $this->makeStoreAndLocation();
 
         $this->assertEqualsWithDelta(90.0, $this->stockAt($sale['product'], $this->storeId), 0.0001);
 
         $id = $this->createReturn($this->payload($sale['invoice'], [
-            ['quantity' => 4, 'condition' => 'damaged', 'store_id' => $damagedStore],
+            ['quantity' => 4, 'store_id' => $otherStore],
         ]));
         $this->confirm($id)->assertOk()->assertJsonPath('data.status', 'confirmed');
 
         $txn = StockTransaction::where('reference_type', StockReferenceType::CODE_CUSTOMER_RETURN)->sole();
         $this->assertSame($id, (int) $txn->reference_id);
-        $this->assertSame($damagedStore, (int) $txn->store_id);
+        $this->assertSame($otherStore, (int) $txn->store_id);
         $this->assertEqualsWithDelta(4.0, (float) $txn->qty_in, 0.0001);
         $this->assertEqualsWithDelta(50.0, (float) $txn->unit_price, 0.0001);
 
         $this->assertEqualsWithDelta(90.0, $this->stockAt($sale['product'], $this->storeId), 0.0001);
-        $this->assertEqualsWithDelta(4.0, $this->stockAt($sale['product'], $damagedStore), 0.0001);
+        $this->assertEqualsWithDelta(4.0, $this->stockAt($sale['product'], $otherStore), 0.0001);
+    }
+
+    public function test_damaged_goods_credit_the_customer_but_never_become_stock(): void
+    {
+        $sale = $this->invoicedManualSale(10, 50);
+
+        $id = $this->createReturn($this->payload($sale['invoice'], [['quantity' => 4, 'condition' => 'damaged']]));
+        $this->confirm($id)->assertOk()->assertJsonPath('data.status', 'confirmed');
+
+        // In and straight out again: visible on the bin card, nothing on hand.
+        $rows = StockTransaction::where('reference_type', StockReferenceType::CODE_CUSTOMER_RETURN)->orderBy('id')->get();
+        $this->assertSame([$id, $id], $rows->pluck('reference_id')->map(fn ($v) => (int) $v)->all());
+        $this->assertEquals([4, 0], $rows->pluck('qty_in')->map(fn ($v) => (float) $v)->all());
+        $this->assertEquals([0, 4], $rows->pluck('qty_out')->map(fn ($v) => (float) $v)->all());
+        $this->assertEqualsWithDelta(90.0, $this->stockAt($sale['product'], $this->storeId), 0.0001);
+
+        // The money side is the same as for good goods, and they cannot come back twice.
+        $this->assertEqualsWithDelta(200.0, (float) DB::table('inv_customer_returns')->where('id', $id)->value('total_amount'), 0.01);
+        $this->actingAs($this->user)
+            ->postJson('/api/v1/customer-returns', $this->payload($sale['invoice'], [['quantity' => 7]]))
+            ->assertStatus(422);
+    }
+
+    public function test_a_damaged_roll_stays_out_while_a_good_one_comes_back(): void
+    {
+        $sale          = $this->invoicedRollSale([10.0, 20.0]);
+        [$bad, $good]  = $sale['rolls'];
+        [$dBad, $dGood] = $this->doPieceIds($sale['invoice']);
+
+        $id = $this->createReturn($this->payload($sale['invoice'], [
+            ['condition' => 'damaged', 'pieces' => [['do_piece_id' => $dBad, 'quantity' => 10]]],
+        ]));
+        $this->confirm($id)->assertOk()->assertJsonPath('data.items.0.pieces.0.restored_piece_code', null);
+
+        $this->assertSame(GrnItemPiece::STATUS_DELIVERED, $bad->fresh()->status);
+        $this->assertEqualsWithDelta(0.0, $this->stockAt($sale['product'], $this->storeId), 0.0001);
+
+        $this->confirm($this->createReturn($this->payload($sale['invoice'], [
+            ['pieces' => [['do_piece_id' => $dGood, 'quantity' => 20]]],
+        ])))->assertOk();
+
+        $this->assertSame(GrnItemPiece::STATUS_IN_STOCK, $good->fresh()->status);
+        $this->assertEqualsWithDelta(20.0, $this->stockAt($sale['product'], $this->storeId), 0.0001);
     }
 
     public function test_a_whole_roll_returned_whole_goes_back_in_stock_under_its_own_code(): void

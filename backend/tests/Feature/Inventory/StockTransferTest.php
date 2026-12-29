@@ -620,6 +620,19 @@ class StockTransferTest extends TestCase
         $this->assertEqualsWithDelta(2.0, $out($b2), 1e-6);
     }
 
+    public function test_goods_a_customer_returned_move_at_purchase_cost_not_selling_price(): void
+    {
+        $product = Product::factory()->quantityTracked()->create();
+        $this->receiveStock($product, $this->storeA1, $this->locA, 100, 10);
+        $this->receiveStock($product, $this->storeA1, $this->locA, 50, 40);   // came back at its selling price
+        StockTransaction::where('product_id', $product->id)->where('unit_price', 40)
+            ->update(['reference_type' => StockReferenceType::CODE_CUSTOMER_RETURN]);
+
+        $move = $this->draft([['product_id' => $product->id, 'quantity' => 120]], $this->storeA1, $this->locA, $this->storeB1, $this->locB);
+        $this->actingAs($this->user)->postJson("/api/v1/stock-transfers/{$move}/dispatch")
+            ->assertOk()->assertJsonPath('data.items.0.unit_cost', 10);
+    }
+
     public function test_transfers_do_not_shift_the_average_cost(): void
     {
         $product = Product::factory()->quantityTracked()->create();

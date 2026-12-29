@@ -166,11 +166,12 @@ class RolesAndPermissionsSeeder extends Seeder
 
     /**
      * Inventory screens that only admin and super_admin see by default (the
-     * client's decision): money received from customers, stock count results
-     * and customer credit. Like every FINANCE_RESOURCES screen, staff get them
+     * client's decision): the dashboard's company totals, money received from
+     * customers, stock count results and customer credit. Like every FINANCE_RESOURCES screen, staff get them
      * only when an administrator grants them per person.
      */
     private const STAFF_HIDDEN_RESOURCES = [
+        'dashboard',
         'customer_receipts',
         'stock_reconciliations',
         'customer_credit_notes',

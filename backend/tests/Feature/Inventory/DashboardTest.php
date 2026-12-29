@@ -195,7 +195,7 @@ class DashboardTest extends TestCase
         $this->assertEquals(1500, $data['top_customers'][0]['amount']);
     }
 
-    public function test_a_return_is_deducted_from_its_invoices_period_like_the_sales_summary(): void
+    public function test_a_return_is_deducted_in_the_month_the_goods_came_back(): void
     {
         $october = $this->invoice(1000, '2026-10-19');
         $this->invoice(500, '2026-11-02');
@@ -206,9 +206,11 @@ class DashboardTest extends TestCase
             ->assertOk()
             ->json('data');
 
-        $this->assertEquals(500, $data['kpis']['net_sales']);
-        $this->assertEquals(0, $data['kpis']['returns']);
-        $this->assertEquals(1000, $data['trend'][10]['sales']);   // October as run at month end
+        $this->assertEquals(300, $data['kpis']['net_sales']);
+        $this->assertEquals(200, $data['kpis']['returns']);
+        $this->assertEquals(1000, $data['trend'][10]['sales']);   // October stays as it closed
+        $this->assertEquals(300, $data['trend'][11]['sales']);
+        $this->assertEquals(1300, array_sum(array_column($data['trend'], 'sales')));   // months = year
 
         $year = $this->actingAs($this->user)
             ->getJson('/api/v1/dashboard/inventory/sales?period=year')

@@ -283,7 +283,7 @@ const sales = [
         head: ['If the invoice is…', 'What happens to the Rs 24,000'],
         rows: [['Not yet fully paid', 'The invoice balance goes down by Rs 24,000.'], ['Already paid', 'A **Customer Credit Note** (CCN-…) of Rs 24,000 is created for a future receipt.']],
       },
-      result: 'Stock comes back into the chosen store. Part of a roll returns under a new code ending in `-R1`.',
+      result: '**Good** items go back into stock in the chosen store. **Damaged** items are credited to the customer but do not go back into stock. Part of a roll returns under a new code ending in `-R1`.',
     },
     statuses: { main: ['Draft', 'Confirmed'] },
     rules: [

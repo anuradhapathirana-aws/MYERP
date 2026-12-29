@@ -122,7 +122,7 @@ export default function SalesSummaryReport() {
           <StatTile
             label="Net sale"
             value={<Money value={header.net_sale} />}
-            note="Total invoiced this period, collected or not"
+            note="Invoiced less goods returned in this period, collected or not"
           />
           <StatTile
             label="Cash collected"

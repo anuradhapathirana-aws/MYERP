@@ -24,6 +24,7 @@ use Modules\Inventory\Models\StockTransaction;
 use Modules\Inventory\Models\StockTransfer;
 use Modules\Inventory\Models\StockTransferItem;
 use Modules\Inventory\Models\Store;
+use Modules\Inventory\Support\StockAverageCost;
 
 /**
  * Transfer of Goods (TOG) — moves stock between stores / locations of one company.
@@ -750,9 +751,9 @@ class StockTransferService
     }
 
     /**
-     * Weighted average cost per product: SUM(qty_in × unit_price) / SUM(qty_in)
-     * over the ledger, as in ReportController::stockValuation. Transfer rows are
-     * left out: a move between stores is not a purchase and must not shift it.
+     * Average purchase cost per product, the same as the Stock Valuation report
+     * (StockAverageCost): neither a move between stores nor a customer return,
+     * which carries the selling price, shifts it.
      *
      * @param  list<int>         $productIds
      * @return array<int, float> product id => average cost per stocking UOM
@@ -763,13 +764,9 @@ class StockTransferService
             return [];
         }
 
-        return DB::table('inv_stock_transactions')
+        return StockAverageCost::perProduct()
             ->whereIn('product_id', $productIds)
-            ->where('qty_in', '>', 0)
-            ->where('reference_type', '!=', StockReferenceType::CODE_STOCK_TRANSFER)
-            ->groupBy('product_id')
-            ->selectRaw('product_id, SUM(qty_in * unit_price) / NULLIF(SUM(qty_in), 0) AS avg_cost')
-            ->pluck('avg_cost', 'product_id')
+            ->pluck('avg_unit_cost', 'product_id')
             ->map(fn ($cost): float => (float) $cost)
             ->all();
     }

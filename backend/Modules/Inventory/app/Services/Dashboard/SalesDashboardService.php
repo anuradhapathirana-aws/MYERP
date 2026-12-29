@@ -16,9 +16,10 @@ use Modules\Inventory\Enums\InvoiceStatus;
  * Sales & Collections figures for the dashboard.
  *
  *   Net sales   = invoices billed in the period (Issued, Paid or Returned — never
- *                 Draft or Cancelled) minus the confirmed customer returns against
- *                 THOSE invoices dated up to the period end. The same rule as the
- *                 Sales Summary report's Net Sale, so the two always agree.
+ *                 Draft or Cancelled) minus the confirmed customer returns DATED in
+ *                 the period, whenever the goods were sold. The same rule as the
+ *                 Sales Summary report's Net Sale, so the two always agree, and the
+ *                 months of the trend add up to the year.
  *   Collections = money received on confirmed Customer Receipts in the period, by
  *                 payment method (settlement lines, the same source as the
  *                 Sales Summary report).
@@ -71,6 +72,15 @@ class SalesDashboardService
             ->whereNull('i.deleted_at');
     }
 
+    /** Confirmed customer returns against those invoices. */
+    private function returns(): Builder
+    {
+        return $this->soldInvoices()
+            ->join('inv_customer_returns as cr', 'cr.invoice_id', '=', 'i.id')
+            ->where('cr.status', CustomerReturnStatus::Confirmed->value)
+            ->whereNull('cr.deleted_at');
+    }
+
     private function settlements(): Builder
     {
         return DB::table('inv_customer_receipt_settlements as s')
@@ -86,12 +96,7 @@ class SalesDashboardService
             ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(i.grand_total), 0) as total')
             ->first();
 
-        $returns = (float) DashboardQuery::inDays($this->soldInvoices(), 'i.invoice_date', $from, $to)
-            ->join('inv_customer_returns as cr', 'cr.invoice_id', '=', 'i.id')
-            ->where('cr.status', CustomerReturnStatus::Confirmed->value)
-            ->whereNull('cr.deleted_at')
-            ->where('cr.return_date', '<', $to->addDay()->toDateString())
-            ->sum('cr.total_amount');
+        $returns = (float) DashboardQuery::inDays($this->returns(), 'cr.return_date', $from, $to)->sum('cr.total_amount');
 
         $invoiced = round((float) $row->total, 2);
 
@@ -124,20 +129,11 @@ class SalesDashboardService
             ->selectRaw(DashboardQuery::monthKey('i.invoice_date') . ' as ym, SUM(i.grand_total) as total')
             ->pluck('total', 'ym');
 
-        // Each month = what the Sales Summary report gives for that month: returns against
-        // the month's invoices, dated by that month's end (a later return is not deducted).
-        $returned = [];
-        DashboardQuery::inDays($this->soldInvoices(), 'i.invoice_date', $start, $end)
-            ->join('inv_customer_returns as cr', 'cr.invoice_id', '=', 'i.id')
-            ->where('cr.status', CustomerReturnStatus::Confirmed->value)
-            ->whereNull('cr.deleted_at')
-            ->get(['i.invoice_date', 'cr.return_date', 'cr.total_amount'])
-            ->each(function ($r) use (&$returned): void {
-                $month = substr((string) $r->invoice_date, 0, 7);
-                if (substr((string) $r->return_date, 0, 7) <= $month) {
-                    $returned[$month] = ($returned[$month] ?? 0.0) + (float) $r->total_amount;
-                }
-            });
+        // Each month = what the Sales Summary report gives for that month.
+        $returned = DashboardQuery::inDays($this->returns(), 'cr.return_date', $start, $end)
+            ->groupBy(DB::raw(DashboardQuery::monthKey('cr.return_date')))
+            ->selectRaw(DashboardQuery::monthKey('cr.return_date') . ' as ym, SUM(cr.total_amount) as total')
+            ->pluck('total', 'ym');
 
         $collected = $withCollections
             ? DashboardQuery::inDays($this->settlements(), 'r.receipt_date', $start, $end)

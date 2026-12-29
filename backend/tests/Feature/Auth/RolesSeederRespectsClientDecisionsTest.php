@@ -40,13 +40,25 @@ class RolesSeederRespectsClientDecisionsTest extends TestCase
         $this->assertTrue(Role::findByName('admin', 'web')->hasPermissionTo('void_bills'));
     }
 
+    public function test_the_upgrade_takes_the_dashboard_from_staff_but_not_from_admin(): void
+    {
+        $this->seedRoles();
+        $this->staff()->givePermissionTo('view_dashboard');   // as an installation upgraded before this rule has it
+
+        (require database_path('migrations/2026_12_29_000001_make_dashboard_admin_only.php'))->up();
+
+        $this->assertFalse($this->staff()->hasPermissionTo('view_dashboard'));
+        $this->assertTrue(Role::findByName('admin', 'web')->hasPermissionTo('view_dashboard'));
+        $this->assertTrue($this->staff()->hasPermissionTo('view_invoices'));
+    }
+
     public function test_admin_only_screens_are_not_given_to_staff(): void
     {
         $this->seedRoles();
         $admin = Role::findByName('admin', 'web');
 
         foreach ([
-            'view_customer_receipts', 'view_stock_reconciliations', 'view_customer_credit_notes',
+            'view_dashboard', 'view_customer_receipts', 'view_stock_reconciliations', 'view_customer_credit_notes',
             'view_bills', 'view_bill_payments', 'view_journal_entries', 'view_ledger_accounts',
             'view_finance_reports', 'view_users',
         ] as $perm) {

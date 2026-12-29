@@ -17,6 +17,7 @@ use Modules\Inventory\Enums\CustomerCreditNoteType;
 use Modules\Inventory\Enums\CustomerReturnStatus;
 use Modules\Inventory\Enums\InvoiceReturnStatus;
 use Modules\Inventory\Enums\InvoiceStatus;
+use Modules\Inventory\Enums\ReturnCondition;
 use Modules\Inventory\Models\Batch;
 use Modules\Inventory\Models\CustomerCreditNote;
 use Modules\Inventory\Models\CustomerReturn;
@@ -42,6 +43,10 @@ use Modules\Inventory\Support\Quantity;
  * reverses that delivery: an inbound customer_return ledger row per line (per roll for
  * roll lines), priced at the same selling price the delivery went out at, into the store
  * the user chose. Delivered rolls come back through RollService::restoreReturned().
+ *
+ * Damaged goods never become sellable stock: their ledger row is written off by a second
+ * one straight away, so the return shows on the bin card but adds no quantity or value,
+ * and their rolls stay Delivered. The customer is credited the same either way.
  *
  * The money side credits the customer exactly what the invoice charged for the returned
  * quantity: first against what the invoice still owes (applied_to_invoice — read by
@@ -618,6 +623,18 @@ class CustomerReturnService
                 $doPiece->batch_id,
             );
 
+            // A damaged roll is not put back on the shelf under any code.
+            if ($this->isDamaged($item)) {
+                $returnPiece->update([
+                    'store_id'             => $item->store_id,
+                    'location_id'          => $item->location_id,
+                    'batch_id'             => $doPiece->batch_id,
+                    'stock_transaction_id' => $txn->id,
+                ]);
+
+                continue;
+            }
+
             $restored = $this->rolls->restoreReturned(
                 $roll,
                 (float) $returnPiece->returned_quantity,
@@ -638,7 +655,8 @@ class CustomerReturnService
     }
 
     /**
-     * One inbound ledger row + the store balance (and batch) it lands in.
+     * One inbound ledger row + the store balance (and batch) it lands in. Damaged
+     * goods get an equal outbound row instead of the balance.
      *
      * @param array<string, mixed> $line
      */
@@ -673,6 +691,12 @@ class CustomerReturnService
             'created_by'       => Auth::id(),
         ]);
 
+        if ($this->isDamaged($item)) {
+            $txn->replicate()->fill(['qty_in' => 0, 'qty_out' => $baseQty])->save();
+
+            return $txn;
+        }
+
         $pivot = ProductLocationStore::firstOrCreate(
             [
                 'product_id'  => $item->product_id,
@@ -686,6 +710,11 @@ class CustomerReturnService
         $batch?->increment('current_qty', $baseQty);
 
         return $txn;
+    }
+
+    private function isDamaged(CustomerReturnItem $item): bool
+    {
+        return $item->condition === ReturnCondition::Damaged;
     }
 
     /**

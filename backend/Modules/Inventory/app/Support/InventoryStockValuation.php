@@ -43,12 +43,6 @@ use Modules\Inventory\Models\StockReferenceType;
  */
 final class InventoryStockValuation implements StockValuationSource
 {
-    /** Movements whose unit_price is a purchase cost. */
-    private const COST_SOURCES = [
-        StockReferenceType::CODE_GRN,
-        StockReferenceType::CODE_OPENING_STOCK,
-    ];
-
     public function __construct(private readonly SettingsService $settings) {}
 
     public function isAvailable(): bool
@@ -206,7 +200,7 @@ final class InventoryStockValuation implements StockValuationSource
     private function costs(array $dates): array
     {
         $query = DB::query()->fromSub($this->movements(null, null, null), 'm')
-            ->whereIn('m.reference_type', self::COST_SOURCES)
+            ->whereIn('m.reference_type', StockAverageCost::COST_SOURCES)
             ->where('m.qty_in', '>', 0)
             ->groupBy('m.product_id')
             ->select('m.product_id');

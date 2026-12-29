@@ -153,7 +153,8 @@ function stockNote(d) {
       ]}
       points={[
         'Quantity on hand = current stock in every store and location.',
-        'Average cost = total cost of all stock received (GRNs and customer returns) ÷ total quantity received.',
+        'Average cost = total GRN cost ÷ total GRN quantity, per product.',
+        'Goods returned by customers are counted in the quantity, at this average cost (not at their selling price).',
         d.alerts.tracked_count
           ? `Below the card: ${d.alerts.out_count} product(s) out of stock and ${d.alerts.low_count} low, out of ${d.alerts.tracked_count} with a reorder level.`
           : 'No product has a reorder level yet, so no low-stock alert can show. Set it on the product.',

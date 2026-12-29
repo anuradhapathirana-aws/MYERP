@@ -10,6 +10,7 @@ use Modules\Inventory\Enums\DashboardPeriod;
 use Modules\Inventory\Enums\GrnStatus;
 use Modules\Inventory\Enums\PurchaseOrderStatus;
 use Modules\Inventory\Enums\PurchaseRequestStatus;
+use Modules\Inventory\Support\StockAverageCost;
 
 /**
  * Stock & Purchasing figures for the dashboard.
@@ -41,15 +42,8 @@ class StockDashboardService
 
     private function stockValue(): float
     {
-        $wac = DB::raw(
-            '(SELECT product_id, SUM(qty_in * unit_price) / NULLIF(SUM(qty_in), 0) AS avg_unit_cost
-              FROM inv_stock_transactions
-              WHERE qty_in > 0
-              GROUP BY product_id) AS wac'
-        );
-
         return round((float) DB::table('inv_product_location_stores as pls')
-            ->leftJoin($wac, 'wac.product_id', '=', 'pls.product_id')
+            ->leftJoinSub(StockAverageCost::perProduct(), 'wac', 'wac.product_id', '=', 'pls.product_id')
             ->where('pls.current_stock', '>', 0)
             ->sum(DB::raw('pls.current_stock * COALESCE(wac.avg_unit_cost, 0)')), 2);
     }

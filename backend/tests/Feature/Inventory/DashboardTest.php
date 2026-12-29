@@ -395,6 +395,63 @@ class DashboardTest extends TestCase
         $this->assertCount(1, $data['recent_grns']);
     }
 
+    /**
+     * 100 bought at 1,000, 40 sold at 1,500, 10 returned: 70 on hand at 1,000. The
+     * returned 10 are stock again, but at cost, not at the 1,500 on their ledger row.
+     * The report, the dashboard and the Profit & Loss must all give the same value.
+     */
+    public function test_returned_goods_are_valued_at_purchase_cost_everywhere(): void
+    {
+        $locationId = (int) DB::table('inv_locations')->insertGetId([
+            'company_id' => 1, 'industry_id' => 1, 'location_code' => 'LOC-1', 'location_name' => 'Main',
+            'country' => 'LK', 'loc_street_address' => 'S', 'loc_city' => 'C', 'loc_country' => 'LK',
+            'loc_state' => 'S', 'loc_postal_zip_code' => '0', 'financial_year' => '2026',
+            'stock_releasing_method' => 'FIFO', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $storeId = (int) DB::table('inv_stores')->insertGetId([
+            'store_type_id' => 1, 'location_id' => $locationId, 'store_code' => 'STR-1',
+            'store_name' => 'Main Store', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $product = Product::factory()->create();
+
+        ProductLocationStore::create([
+            'product_id' => $product->id, 'location_id' => $locationId,
+            'store_id' => $storeId, 'current_stock' => 70,
+        ]);
+
+        foreach ([
+            [StockReferenceType::CODE_GRN,             100, 0,  1000],
+            [StockReferenceType::CODE_SALES_DELIVERY,  0,   40, 1500],
+            [StockReferenceType::CODE_CUSTOMER_RETURN, 10,  0,  1500],
+        ] as [$type, $in, $out, $price]) {
+            StockTransaction::create([
+                'transaction_date' => '2026-11-01 09:00:00',
+                'reference_type'   => $type,
+                'reference_id'     => 999,
+                'product_id'       => $product->id,
+                'location_id'      => $locationId,
+                'store_id'         => $storeId,
+                'qty_in'           => $in,
+                'qty_out'          => $out,
+                'unit_price'       => $price,
+                'unit_id'          => $product->base_unit_type_id,
+            ]);
+        }
+
+        $this->actingAs($this->user);
+
+        $dashboard = $this->getJson('/api/v1/dashboard/inventory/stock')->assertOk()->json('data.stock_value');
+        $report    = $this->getJson('/api/v1/reports/inventory/stock-valuation')->assertOk()->json();
+        $today     = now()->toDateString();
+        $profit    = app(\App\Contracts\StockValuationSource::class)->valuesAsAt([$today])[$today];
+
+        $this->assertEquals(70000, $dashboard);
+        $this->assertEquals(70000, $report['summary']['total_value']);
+        $this->assertEquals(70, $report['data'][0]['current_stock']);
+        $this->assertEquals(1000, $report['data'][0]['avg_unit_cost']);
+        $this->assertEquals(70000, $profit);
+    }
+
     // ── Sales Orders & Deliveries ────────────────────────────────────────────
 
     private function salesOrder(string $status, float $total, string $date): int

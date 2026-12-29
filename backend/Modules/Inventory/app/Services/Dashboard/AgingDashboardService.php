@@ -6,6 +6,7 @@ namespace Modules\Inventory\Services\Dashboard;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Modules\Inventory\Enums\CreditNoteStatus;
 use Modules\Inventory\Enums\GrnStatus;
 use Modules\Inventory\Enums\InvoiceStatus;
 use Modules\Inventory\Services\GrnBalanceService;
@@ -46,8 +47,12 @@ class AgingDashboardService
     ) {
     }
 
-    /** @return array<string, mixed> */
-    public function receivables(): array
+    /**
+     * @param  bool $withCredits add the customers' unused credit notes (advances, over-payments
+     *                           and returns of goods already paid for) and what they owe after them
+     * @return array<string, mixed>
+     */
+    public function receivables(bool $withCredits = false): array
     {
         $today   = CarbonImmutable::today();
         $buckets = array_fill_keys(array_keys(self::BUCKETS), 0.0);
@@ -86,7 +91,18 @@ class AgingDashboardService
                 }
             });
 
-        return $this->shape($total, $overdue, $count, $buckets, $parties);
+        $shape = $this->shape($total, $overdue, $count, $buckets, $parties);
+
+        if ($withCredits) {
+            $credits = round((float) DB::table('inv_customer_credit_notes')
+                ->where('status', CreditNoteStatus::Open->value)
+                ->sum('remaining_balance'), 2);
+
+            $shape['unused_credits']      = $credits;
+            $shape['total_after_credits'] = round($shape['total'] - $credits, 2);
+        }
+
+        return $shape;
     }
 
     /** @return array<string, mixed> */

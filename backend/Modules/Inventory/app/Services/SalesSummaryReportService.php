@@ -11,6 +11,7 @@ use Modules\Inventory\Enums\CustomerReceiptStatus;
 use Modules\Inventory\Enums\CustomerReturnStatus;
 use Modules\Inventory\Enums\InvoiceStatus;
 use Modules\Inventory\Models\ChequeReturnAllocation;
+use Modules\Inventory\Support\NetSales;
 
 class SalesSummaryReportService
 {
@@ -101,7 +102,7 @@ class SalesSummaryReportService
 
         // Customer returns against those invoices as at date_to: applied_to_invoice is the
         // part that credited the unpaid balance (it comes off Uncollected) — see
-        // InvoiceBalanceService. Net Sale takes returns by their own date, below.
+        // InvoiceBalanceService. Net Sale takes returns by their own date (NetSales).
         $returnedPerInvoice = DB::table('inv_customer_returns as cr')
             ->where('cr.status', CustomerReturnStatus::Confirmed->value)
             ->whereNull('cr.deleted_at')
@@ -134,22 +135,12 @@ class SalesSummaryReportService
             ->when($toDate, fn ($q) => $q->where('i.invoice_date', '<=', $toDate))
             ->selectRaw(
                 'COUNT(*) as bill_count,
-                 COALESCE(SUM(i.grand_total), 0) as invoiced,
                  COALESCE(SUM(GREATEST(i.grand_total - COALESCE(rc.received, 0) + COALESCE(bc.bounced, 0) - COALESCE(rt.returned_applied, 0), 0)), 0) as uncollected'
             )
             ->first();
 
-        // Goods that came back in the period, whenever they were sold: a return belongs to
-        // the period it happens in, so a closed month never changes afterwards.
-        $returnedInPeriod = (float) DB::table('inv_customer_returns as cr')
-            ->join('inv_invoices as i', 'i.id', '=', 'cr.invoice_id')
-            ->whereIn('i.status', [InvoiceStatus::Issued->value, InvoiceStatus::Paid->value, InvoiceStatus::Returned->value])
-            ->whereNull('i.deleted_at')
-            ->where('cr.status', CustomerReturnStatus::Confirmed->value)
-            ->whereNull('cr.deleted_at')
-            ->when($fromDate, fn ($q) => $q->where('cr.return_date', '>=', $fromDate))
-            ->when($toDate, fn ($q) => $q->where('cr.return_date', '<=', $toDate))
-            ->sum('cr.total_amount');
+        // Before VAT and SSCL, less the goods returned in the period: the dashboard's Net Sales.
+        $netSale = NetSales::totals($fromDate, $toDate)['net'];
 
         $rows = [];
         $totals = ['cash' => 0.0, 'cheque' => 0.0, 'bank_deposit' => 0.0, 'cards' => 0.0, 'total_collected' => 0.0];
@@ -183,7 +174,7 @@ class SalesSummaryReportService
                 $dateTo,
                 $totals,
                 (int) $billStats->bill_count,
-                (float) $billStats->invoiced - $returnedInPeriod,
+                $netSale,
                 (float) $billStats->uncollected,
             ),
             'rows'    => $rows,

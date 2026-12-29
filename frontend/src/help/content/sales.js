@@ -180,6 +180,7 @@ const sales = [
         ['For', 'VAT-registered customers', 'Everyone else'],
         ['Unit price', 'The costing’s **Before-Tax** price', 'The **After-Tax** price (VAT already inside)'],
         ['VAT', 'Added per line', 'Not added (0%)'],
+        ['Counts as sales', 'The amount before VAT', 'The full amount, with no Output Tax'],
         ['Customer pays', 'The same total either way', ''],
       ],
     }],

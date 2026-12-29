@@ -298,27 +298,20 @@ class InvoiceService
     }
 
     /**
-     * Freeze, per line, the rates its journal splits out of the price: the VAT
-     * inside a Non-Tax price (the SO line's VAT %, else the Tax master's VAT) and
-     * the SSCL rate in force on the invoice date (Master Data > Taxes; 0 while
-     * SSCL is switched off). Stamped at issue -- even with Finance off -- so a
-     * later return reverses exactly what was charged, whatever the rates are by then.
+     * Freeze, per line, the SSCL rate its journal splits out of the price: the one
+     * in force on the invoice date (Master Data > Taxes; 0 while SSCL is switched
+     * off). Stamped at issue -- even with Finance off -- so a later return reverses
+     * exactly what was charged, whatever the rate is by then.
+     *
+     * vat_inclusive_pct stays null: the client's accountant decided a Non-Tax
+     * invoice is all sales with no Output Tax, although its price is After Tax.
      */
     private function stampPostingRates(Invoice $invoice): void
     {
-        $on      = $invoice->invoice_date?->toDateTimeImmutable();
-        $sscl    = $this->taxes->rate(Tax::SSCL, $on);
-        $nonTax  = $invoice->invoice_type === 'non_tax';
-        $items   = $invoice->items()->with('soItem')->get();
+        $sscl = $this->taxes->rate(Tax::SSCL, $invoice->invoice_date?->toDateTimeImmutable());
 
-        foreach ($items as $item) {
-            $item->update([
-                // The VAT inside a Non-Tax price is the SO line's own frozen rate
-                'vat_inclusive_pct' => $nonTax
-                    ? (float) ($item->soItem?->vat_pct ?? $this->taxes->rate(Tax::VAT, $on))
-                    : null,
-                'sscl_pct'          => $sscl,
-            ]);
+        foreach ($invoice->items()->get() as $item) {
+            $item->update(['vat_inclusive_pct' => null, 'sscl_pct' => $sscl]);
         }
     }
 

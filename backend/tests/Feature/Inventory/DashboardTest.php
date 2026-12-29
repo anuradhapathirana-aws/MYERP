@@ -192,7 +192,7 @@ class DashboardTest extends TestCase
         $this->assertEquals(4300, $data['trend'][10]['sales']);
 
         $this->assertSame('Acme Traders', $data['top_customers'][0]['name']);
-        $this->assertEquals(1500, $data['top_customers'][0]['amount']);
+        $this->assertEquals(1300, $data['top_customers'][0]['amount']);   // less the 200 returned
     }
 
     public function test_a_return_is_deducted_in_the_month_the_goods_came_back(): void
@@ -275,6 +275,29 @@ class DashboardTest extends TestCase
         $this->assertEquals(1000, $aging['current']);
         $this->assertEquals(400, $aging['31_60']);
         $this->assertEquals(1400, $data['top'][0]['amount']);
+    }
+
+    public function test_unused_customer_credits_are_shown_only_to_those_who_may_see_them(): void
+    {
+        $this->invoice(1000, '2026-11-01');
+        foreach ([['CCN-1', 'open', 300, 250], ['CCN-2', 'exhausted', 90, 0]] as [$no, $status, $amount, $left]) {
+            DB::table('inv_customer_credit_notes')->insert([
+                'credit_note_no' => $no, 'customer_id' => $this->customer->id, 'credit_type' => 'over_payment',
+                'amount' => $amount, 'remaining_balance' => $left, 'status' => $status,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $hidden = $this->actingAs($this->user)->getJson('/api/v1/dashboard/inventory/receivables')->assertOk()->json('data');
+        $this->assertArrayNotHasKey('unused_credits', $hidden);
+
+        Permission::firstOrCreate(['name' => 'view_customer_credit_notes', 'guard_name' => 'web']);
+        $this->user->givePermissionTo('view_customer_credit_notes');
+
+        $data = $this->actingAs($this->user->fresh())->getJson('/api/v1/dashboard/inventory/receivables')->assertOk()->json('data');
+        $this->assertEquals(1000, $data['total']);
+        $this->assertEquals(250, $data['unused_credits']);
+        $this->assertEquals(750, $data['total_after_credits']);
     }
 
     public function test_an_invoice_without_a_due_date_is_never_called_overdue(): void

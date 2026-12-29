@@ -35,10 +35,10 @@ use Modules\Inventory\Models\Invoice;
  * for a return. A client who is not tax registered has 0% lines and simply
  * gets no tax line.
  *
- * A Non-Tax invoice adds no VAT on top, but its price already contains it (the
- * costing's after-tax price), so that VAT is split out the same way. SSCL sits
- * inside every price once a rate is set and goes to SSCL Payable. Both rates
- * are stamped on the line at issue -- see InvoiceLineSplit.
+ * A Non-Tax invoice posts no Output Tax: its whole amount is sales (the client's
+ * accountant's decision). SSCL sits inside every price once a rate is set and
+ * goes to SSCL Payable, at the rate stamped on the line at issue -- see
+ * InvoiceLineSplit.
  */
 final class InvoiceJournal
 {

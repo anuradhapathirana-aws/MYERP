@@ -8,18 +8,17 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Modules\Inventory\Enums\CustomerReceiptStatus;
-use Modules\Inventory\Enums\CustomerReturnStatus;
 use Modules\Inventory\Enums\DashboardPeriod;
-use Modules\Inventory\Enums\InvoiceStatus;
+use Modules\Inventory\Support\NetSales;
 
 /**
  * Sales & Collections figures for the dashboard.
  *
- *   Net sales   = invoices billed in the period (Issued, Paid or Returned — never
- *                 Draft or Cancelled) minus the confirmed customer returns DATED in
- *                 the period, whenever the goods were sold. The same rule as the
- *                 Sales Summary report's Net Sale, so the two always agree, and the
- *                 months of the trend add up to the year.
+ *   Net sales   = invoices billed in the period less the goods returned in it, before
+ *                 VAT and SSCL (Support\NetSales). The Sales Summary report's Net Sale
+ *                 comes from the same place, so the two always agree, and the months
+ *                 of the trend add up to the year. Top products and customers are
+ *                 measured the same way.
  *   Collections = money received on confirmed Customer Receipts in the period, by
  *                 payment method (settlement lines, the same source as the
  *                 Sales Summary report).
@@ -38,12 +37,13 @@ class SalesDashboardService
         [$from, $to]         = $period->range();
         [$prevFrom, $prevTo] = $period->previousRange();
 
-        $sales     = $this->netSales($from, $to);
-        $prevSales = $this->netSales($prevFrom, $prevTo);
+        $sales     = NetSales::totals($from->toDateString(), $to->toDateString());
+        $prevSales = NetSales::totals($prevFrom->toDateString(), $prevTo->toDateString());
 
         $kpis = [
             'net_sales'          => $sales['net'],
             'net_sales_previous' => $prevSales['net'],
+            'net_sales_with_tax' => $sales['net_with_tax'],
             'invoiced'           => $sales['invoiced'],
             'returns'            => $sales['returns'],
             'invoice_count'      => $sales['count'],
@@ -65,47 +65,12 @@ class SalesDashboardService
         ];
     }
 
-    private function soldInvoices(): Builder
-    {
-        return DB::table('inv_invoices as i')
-            ->whereIn('i.status', [InvoiceStatus::Issued->value, InvoiceStatus::Paid->value, InvoiceStatus::Returned->value])
-            ->whereNull('i.deleted_at');
-    }
-
-    /** Confirmed customer returns against those invoices. */
-    private function returns(): Builder
-    {
-        return $this->soldInvoices()
-            ->join('inv_customer_returns as cr', 'cr.invoice_id', '=', 'i.id')
-            ->where('cr.status', CustomerReturnStatus::Confirmed->value)
-            ->whereNull('cr.deleted_at');
-    }
-
     private function settlements(): Builder
     {
         return DB::table('inv_customer_receipt_settlements as s')
             ->join('inv_customer_receipts as r', 'r.id', '=', 's.receipt_id')
             ->where('r.status', CustomerReceiptStatus::Confirmed->value)
             ->whereNull('r.deleted_at');
-    }
-
-    /** @return array{invoiced: float, returns: float, net: float, count: int} */
-    private function netSales(CarbonImmutable $from, CarbonImmutable $to): array
-    {
-        $row = DashboardQuery::inDays($this->soldInvoices(), 'i.invoice_date', $from, $to)
-            ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(i.grand_total), 0) as total')
-            ->first();
-
-        $returns = (float) DashboardQuery::inDays($this->returns(), 'cr.return_date', $from, $to)->sum('cr.total_amount');
-
-        $invoiced = round((float) $row->total, 2);
-
-        return [
-            'invoiced' => $invoiced,
-            'returns'  => round($returns, 2),
-            'net'      => round($invoiced - $returns, 2),
-            'count'    => (int) $row->cnt,
-        ];
     }
 
     private function collections(CarbonImmutable $from, CarbonImmutable $to): float
@@ -124,16 +89,13 @@ class SalesDashboardService
         $end   = CarbonImmutable::today()->endOfMonth()->startOfDay();
         $start = $end->subMonthsNoOverflow(self::TREND_MONTHS - 1)->startOfMonth();
 
-        $invoiced = DashboardQuery::inDays($this->soldInvoices(), 'i.invoice_date', $start, $end)
-            ->groupBy(DB::raw(DashboardQuery::monthKey('i.invoice_date')))
-            ->selectRaw(DashboardQuery::monthKey('i.invoice_date') . ' as ym, SUM(i.grand_total) as total')
+        $byMonth = fn (Builder $documents) => DB::query()->fromSub($documents, 'd')
+            ->groupBy(DB::raw(DashboardQuery::monthKey('d.doc_date')))
+            ->selectRaw(DashboardQuery::monthKey('d.doc_date') . ' as ym, SUM(d.gross - d.tax) as total')
             ->pluck('total', 'ym');
 
-        // Each month = what the Sales Summary report gives for that month.
-        $returned = DashboardQuery::inDays($this->returns(), 'cr.return_date', $start, $end)
-            ->groupBy(DB::raw(DashboardQuery::monthKey('cr.return_date')))
-            ->selectRaw(DashboardQuery::monthKey('cr.return_date') . ' as ym, SUM(cr.total_amount) as total')
-            ->pluck('total', 'ym');
+        $invoiced = $byMonth(NetSales::invoices($start->toDateString(), $end->toDateString()));
+        $returned = $byMonth(NetSales::returns($start->toDateString(), $end->toDateString()));
 
         $collected = $withCollections
             ? DashboardQuery::inDays($this->settlements(), 'r.receipt_date', $start, $end)
@@ -160,11 +122,11 @@ class SalesDashboardService
     /** @return list<array{id: int, name: string, code: string|null, amount: float, quantity: float}> */
     private function topProducts(CarbonImmutable $from, CarbonImmutable $to): array
     {
-        return DashboardQuery::inDays($this->soldInvoices(), 'i.invoice_date', $from, $to)
-            ->join('inv_invoice_items as ii', 'ii.invoice_id', '=', 'i.id')
-            ->join('inv_products as p', 'p.id', '=', 'ii.product_id')
+        return DB::query()->fromSub(NetSales::lines($from->toDateString(), $to->toDateString()), 'l')
+            ->join('inv_products as p', 'p.id', '=', 'l.product_id')
             ->groupBy('p.id', 'p.name', 'p.product_code')
-            ->selectRaw('p.id, p.name, p.product_code, SUM(ii.line_total) as amount, SUM(ii.quantity) as quantity')
+            ->selectRaw('p.id, p.name, p.product_code, SUM(l.amount) as amount, SUM(l.quantity) as quantity')
+            ->havingRaw('SUM(l.amount) > 0')   // only returns in the period: nothing sold
             ->orderByDesc('amount')
             ->limit(self::TOP_N)
             ->get()
@@ -181,10 +143,18 @@ class SalesDashboardService
     /** @return list<array{id: int, name: string, amount: float, invoices: int}> */
     private function topCustomers(CarbonImmutable $from, CarbonImmutable $to): array
     {
-        return DashboardQuery::inDays($this->soldInvoices(), 'i.invoice_date', $from, $to)
-            ->join('inv_customer_masters as cu', 'cu.id', '=', 'i.customer_id')
+        [$start, $end] = [$from->toDateString(), $to->toDateString()];
+
+        $documents = DB::query()->fromSub(NetSales::invoices($start, $end), 's')
+            ->selectRaw('s.customer_id, s.gross - s.tax as amount, 1 as invoices')
+            ->unionAll(DB::query()->fromSub(NetSales::returns($start, $end), 'r')
+                ->selectRaw('r.customer_id, -(r.gross - r.tax) as amount, 0 as invoices'));
+
+        return DB::query()->fromSub($documents, 'd')
+            ->join('inv_customer_masters as cu', 'cu.id', '=', 'd.customer_id')
             ->groupBy('cu.id', 'cu.customer_name')
-            ->selectRaw('cu.id, cu.customer_name, SUM(i.grand_total) as amount, COUNT(*) as invoices')
+            ->selectRaw('cu.id, cu.customer_name, SUM(d.amount) as amount, SUM(d.invoices) as invoices')
+            ->havingRaw('SUM(d.amount) > 0')
             ->orderByDesc('amount')
             ->limit(self::TOP_N)
             ->get()
